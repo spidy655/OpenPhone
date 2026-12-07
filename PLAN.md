@@ -528,6 +528,13 @@ Host phone (Android 16, kernel shared, no root, no flashing)
   با `--mount-test` می‌زند). جزئیات در `docs/PHASE2-GUEST-INIT.md`
   و قانون طراحی آینده در `docs/PHASE2-SIGSYS.md`. تست گوشی هنوز
   اثبات نشده.
+  باگ parse در تست گوشی ۲۰۲۶-۱۲-۰۸ ۰۲:۰۶ تهران (rootfs m2.4-1):
+  probe مقدار `OK:42 [traps: installed;]` برگرداند — یعنی PASS —
+  ولی `RealGuestEngine` با `when` روی رشته‌ی کامل مقایسه می‌کرد
+  و آن را ERROR شمرد و مرحله‌ی guest-init اصلاً اجرا نشد. رفع:
+  parse فقط سرِ رشته (`^OK:(\d+)`) و نادیده‌گرفتن پسوند
+  `[traps: ...]`؛ بقیه‌ی parseها (مرحله‌ی init) از قبل با
+  `startsWith` بودند و سالم‌اند.
 - M2.3 boot-to-launcher — معیار: system_server + Launcher3 روی
   Surface میزبان دیده می‌شود. [ ]
 - M2.4 guest app launch — معیار: یک APK سبک داخل مهمان نصب و اجرا
