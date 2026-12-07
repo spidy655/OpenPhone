@@ -472,7 +472,15 @@ Host phone (Android 16, kernel shared, no root, no flashing)
   qemu-aarch64)؛ بوت واقعی باید روی گوشی arm64 (از طریق اپ) یا با
   runner تحت qemu-user انجام شود. sync سورس r41 هم در پس‌زمینه
   ادامه دارد و بیلد کامل GSI روی این VM با ۷٫۷ گیگ رم قابل‌اعتماد
-  نیست.
+  نیست. پیشرفت ۲۰۲۶-۱۲-۰۷ (شب، مستند M2.3 در
+  `docs/PHASE2-M2.3.md`): مینیمال rootfs مهمان (init + linker64 +
+  closure ۴۰ کتابخانه + build.prop + rcها + sepolicy، ۱۱٫۸ مگ
+  بازشده / ۴٫۰ مگ زیپ) داخل assets اپ (`guest-rootfs.zip.b64`)،
+  `libguestengine.so` با ndkBuild وارد APK شد، redirect مسیر rootfs
+  + `LD_LIBRARY_PATH` مهمان + تایم‌اوت ۳۰ ثانیه‌ای برای init اضافه
+  شد، و دکمه‌ی تست دستی «Test AOSP guest boot» در Settings (probe
+  اول، بعد init) پیاده شد. host-test حالا ۸۶ چک، همه پاس. اثبات
+  روی گوشی هنوز نشده — تست کاربر با گوشی arm64 لازم است.
 - M2.3 boot-to-launcher — معیار: system_server + Launcher3 روی
   Surface میزبان دیده می‌شود. [ ]
 - M2.4 guest app launch — معیار: یک APK سبک داخل مهمان نصب و اجرا
