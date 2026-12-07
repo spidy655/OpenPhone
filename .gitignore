@@ -12,3 +12,7 @@ upstream-NewBlackbox/
 
 # AOSP 10 source + build outputs (tens of GB, never vendor into git)
 aosp/
+
+# Decoded guest rootfs zip (M2.3): the tracked artifact is the .b64
+# file in app/src/main/assets/; CI decodes it before the build.
+app/src/main/assets/guest-rootfs.zip
