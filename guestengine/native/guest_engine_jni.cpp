@@ -6,10 +6,23 @@
 // building unchanged while the guest engine is proven. The CI workflow
 // guestengine.yml compiles it standalone with the NDK clang++.
 //
-//   nativeBootGuest(rootfs, prog, args) -> String
+//   nativeBootGuest(rootfs, prog, args, timeoutSeconds) -> String
 //     "OK:<exit-code>"          guest ran and exited (exit code)
 //     "ERR:<phase>:<message>"   loader / binder / run failure
+//     "ERR:RUN:timeout:<secs>"  guest still running after <secs>s
+//                               (killed); for init this means it
+//                               stayed up — the boot signal, not a crash
 // Phases: LOADER, BINDER, INIT, RUN.
+//
+// Guest-library resolution needs two layers (M2.3), because there is
+// no chroot in an unprivileged app:
+//   * LD_LIBRARY_PATH=<rootfs>/system/lib64:<rootfs>/system/lib64/bootstrap
+//     in the child's env: the guest linker loads init's DT_NEEDED
+//     before the GOT hooks exist, so this is what steers it to the
+//     rootfs copies instead of the host's /system/lib64.
+//   * The rootfs path redirect (virt_devices): every absolute
+//     guest-system path opened after the shim runs (/init.rc,
+//     /system/build.prop, ...) is served from the rootfs.
 #include <jni.h>
 
 #include <cstdio>
@@ -51,7 +64,8 @@ void android_log(int level, const char* msg) {
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_top_niunaijun_blackboxa_debug_GuestEngineNative_nativeBootGuest(
-    JNIEnv* env, jclass /*clazz*/, jstring rootfs, jstring prog, jobjectArray args) {
+    JNIEnv* env, jclass /*clazz*/, jstring rootfs, jstring prog, jobjectArray args,
+    jint timeout_seconds) {
     set_log_fn(android_log);
 
     std::string rootfs_s = jstring_to_std(env, rootfs);
@@ -72,7 +86,16 @@ Java_top_niunaijun_blackboxa_debug_GuestEngineNative_nativeBootGuest(
         rootfs_s + "/vendor/lib64",
         rootfs_s,  // also try rootfs-relative interpreter paths
     };
-    std::vector<std::string> envp;  // guest env comes from init.rc later
+    // Guest environment (M2.3): point the guest linker at the rootfs
+    // libraries and tell bionic where the guest system tree lives.
+    // ANDROID_DATA is intentionally NOT set: the property area is
+    // virtualized (memfd + __system_property_* hooks), and a guest
+    // /data overlay is M2.4 work.
+    std::vector<std::string> envp = {
+        "LD_LIBRARY_PATH=" + rootfs_s + "/system/lib64:" + rootfs_s +
+            "/system/lib64/bootstrap",
+        "ANDROID_ROOT=" + rootfs_s + "/system",
+    };
 
     LoadedProgram loaded = load_program(prog_s, search_paths);
     if (!loaded.ok) {
@@ -93,6 +116,9 @@ Java_top_niunaijun_blackboxa_debug_GuestEngineNative_nativeBootGuest(
     if (!interposition.init(rootfs_s + "/system/build.prop")) {
         return env->NewStringUTF("ERR:BINDER:virtual binder setup failed");
     }
+    // M2.3: redirect absolute guest-system paths to the rootfs (see
+    // virt_devices.h). Must be set before the guest is forked.
+    interposition.set_rootfs(rootfs_s);
     {
         Parcel ping;
         Parcel reply;
@@ -103,7 +129,13 @@ Java_top_niunaijun_blackboxa_debug_GuestEngineNative_nativeBootGuest(
         }
     }
     install_interposition_hooks();
-    int status = run_program_hooked(loaded, argv, envp);
+    int status = run_program_hooked(loaded, argv, envp, (int)timeout_seconds);
+    if (status == -2) {
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "ERR:RUN:timeout:%d",
+                      (int)timeout_seconds);
+        return env->NewStringUTF(buf);
+    }
     if (status < 0) {
         return env->NewStringUTF("ERR:RUN:fork/wait failed");
     }
