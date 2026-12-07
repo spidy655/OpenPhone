@@ -3,7 +3,9 @@ package top.niunaijun.blackbox.fake.delegate;
 import android.app.IServiceConnection;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.os.Build;
 import android.os.IBinder;
+import android.os.Parcel;
 import android.os.RemoteException;
 
 import java.util.HashMap;
@@ -59,5 +61,28 @@ public class ServiceConnectionDelegate extends IServiceConnection.Stub {
         } else {
             mConn.connected(name, service);
         }
+    }
+
+    /**
+     * Android 16 (API 36) changed IServiceConnection.connected() to
+     * connected(ComponentName, IBinder, IBinderSession, boolean). The framework
+     * Stub dispatches to that 4-arg abstract method, which this class (compiled
+     * against the old 2-arg AIDL) does not implement, so every service bind
+     * crashes with AbstractMethodError. Intercept the transaction here on
+     * API 36+ and forward to the 3-arg path, ignoring the session.
+     */
+    @Override
+    public boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
+        if (Build.VERSION.SDK_INT >= 36 && code == IBinder.FIRST_CALL_TRANSACTION) {
+            data.enforceInterface(IServiceConnection.DESCRIPTOR);
+            ComponentName name = data.readTypedObject(ComponentName.CREATOR);
+            IBinder service = data.readStrongBinder();
+            data.readStrongBinder(); // IBinderSession, not needed by the guest
+            boolean dead = data.readInt() != 0;
+            connected(name, service, dead);
+            reply.writeNoException();
+            return true;
+        }
+        return super.onTransact(code, data, reply, flags);
     }
 }
