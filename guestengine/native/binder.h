@@ -140,6 +140,11 @@ public:
 
     bool ok() const { return client_fd_ >= 0; }
 
+    // Client end of the socketpair. The interposition layer dups this
+    // fd per open("/dev/binder") so each virtual binder fd is an
+    // independent descriptor to the same channel.
+    int client_fd() const { return client_fd_; }
+
 private:
     void serverLoop();
     int fds_[2] = {-1, -1};  // [0] server, [1] client
