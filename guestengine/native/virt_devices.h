@@ -46,10 +46,13 @@
 //    syscall(SYS_...) wrapper path.
 //  - A guest fd obtained by dup()/dup2()/fcntl(F_DUPFD) of a virtual
 //    fd is not tracked yet; ioctl on the duplicate returns ENOTTY.
-//  - No fd passing (SCM_RIGHTS) in binder transactions, no death
-//    notifications, no refcounting, no server-side incoming
-//    transactions (a looper thread waiting for work gets an empty
-//    read after a short sleep, so it does not spin).
+//  - No fd passing (SCM_RIGHTS) in binder transactions and no
+//    server-side incoming transactions yet (a looper thread waiting
+//    for work gets an empty read after a short sleep, so it does not
+//    spin). Refcounting and death notifications ARE tracked now
+//    (BinderRouter, adapted from the vphone-oss vbinder node/ref
+//    tables — see docs/PHASE2-VPHONE-OSS.md), including
+//    flat_binder_object translation in BC_TRANSACTION offsets.
 //
 // ---- Rootfs path redirect (M2.3) ------------------------------------
 // The guest has no chroot (an unprivileged app cannot chroot), so a
@@ -85,6 +88,7 @@
 
 #include "binder.h"
 #include "elf_loader.h"
+#include "vfs.h"
 
 namespace openphone::guest {
 
@@ -137,6 +141,13 @@ public:
     void set_property_store(PropertyStore* store);
     PropertyStore* property_store() const { return props_; }
 
+    // Virtual filesystem (synthetic /proc, /sys, /dev — see vfs.h).
+    // Owned by GuestInterposition; must outlive the manager. Null
+    // (the default) disables vfs dispatch and guest /proc reads fall
+    // through to the host, as before.
+    void set_virtual_fs(VirtualFs* vfs);
+    VirtualFs* virtual_fs() const { return vfs_; }
+
     // Guest rootfs for the M2.3 path redirect (see header doc). Empty
     // (the default) disables the redirect. Set once, before the guest
     // is forked; only read afterwards, so it is safe across fork.
@@ -160,6 +171,20 @@ public:
     bool openat_virtual(int dirfd, const char* path, int flags, mode_t mode, int* fd_out);
     // ret_out = ioctl return value; errno_out = errno to set on -1.
     bool ioctl_virtual(int fd, unsigned long request, void* arg, int* ret_out, int* errno_out);
+    // Virtual-fs dispatch (vfs.h): true when fd is a virtual-fs fd
+    // (the call was handled); ret_out is the result, errno_out the
+    // errno to set when it is negative. False means "not a virtual
+    // fd — call the real libc function".
+    bool read_virtual(int fd, void* buf, size_t n, ssize_t* ret_out, int* errno_out);
+    bool write_virtual(int fd, const void* buf, size_t n, ssize_t* ret_out, int* errno_out);
+    bool lseek_virtual(int fd, off_t off, int whence, off_t* ret_out, int* errno_out);
+    // True when the path is a virtual-fs path and the readlink was
+    // handled (ret_out = bytes stored, or -1 with errno_out set when
+    // the node does not exist); false means "fall through to the real
+    // readlink" (not a virtual path, or a virtual regular file, for
+    // which the host readlink gives the same EINVAL).
+    bool readlink_virtual(const char* path, char* buf, size_t cap, ssize_t* ret_out,
+                          int* errno_out);
     // ret_out = mapping, or MAP_FAILED (errno_out set).
     bool mmap_virtual(void* addr, size_t len, int prot, int flags, int fd, off_t off,
                       void** ret_out, int* errno_out);
@@ -175,6 +200,11 @@ public:
     static int real_ioctl(int fd, unsigned long request, void* arg);
     static void* real_mmap(void* addr, size_t len, int prot, int flags, int fd, off_t off);
     static long real_syscall(long nr, long a1, long a2, long a3, long a4, long a5, long a6);
+    static ssize_t real_read(int fd, void* buf, size_t n);
+    static ssize_t real_write(int fd, const void* buf, size_t n);
+    static off_t real_lseek(int fd, off_t off, int whence);
+    static ssize_t real_readlink(const char* path, char* buf, size_t cap);
+    static ssize_t real_readlinkat(int dirfd, const char* path, char* buf, size_t cap);
 
 private:
     int new_binder_fd(VirtFdKind kind);
@@ -186,6 +216,7 @@ private:
     mutable std::mutex mu_;
     std::map<int, VirtFd> fds_;
     PropertyStore* props_ = nullptr;
+    VirtualFs* vfs_ = nullptr;
     // Guest rootfs prefix for the M2.3 path redirect (empty = off).
     std::string rootfs_;
     // One router+channel per binder domain.
@@ -223,6 +254,7 @@ public:
 
     VirtualDeviceManager* manager() { return &vdev_; }
     PropertyStore* properties() { return &props_; }
+    VirtualFs* virtual_fs() { return &vfs_; }
     BinderRouter* binder_router() { return &binder_router_; }
     BinderRouter* hwbinder_router() { return &hw_router_; }
     BinderRouter* vndbinder_router() { return &vnd_router_; }
@@ -235,6 +267,7 @@ private:
     BinderChannel hw_channel_;
     BinderChannel vnd_channel_;
     PropertyStore props_;
+    VirtualFs vfs_;
     VirtualDeviceManager vdev_;
 };
 
@@ -252,6 +285,11 @@ int guest_openat_hook(int dirfd, const char* path, int flags, ...);
 int guest_ioctl_hook(int fd, unsigned long request, ...);
 void* guest_mmap_hook(void* addr, size_t length, int prot, int flags, int fd, off_t offset);
 int guest_close_hook(int fd);
+ssize_t guest_read_hook(int fd, void* buf, size_t n);
+ssize_t guest_write_hook(int fd, const void* buf, size_t n);
+off_t guest_lseek_hook(int fd, off_t off, int whence);
+ssize_t guest_readlink_hook(const char* path, char* buf, size_t cap);
+ssize_t guest_readlinkat_hook(int dirfd, const char* path, char* buf, size_t cap);
 long guest_syscall_hook(long nr, ...);
 // Bionic property API (sys/system_properties.h). get/read return the
 // value length, 0 when the property does not exist; find returns a
