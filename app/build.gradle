@@ -44,13 +44,14 @@ android {
     // Phase 2 (M2.3): build libguestengine.so into the APK with
     // ndk-build, the same mechanism Bcore already uses
     // (Bcore/build.gradle). Additive only: no other build setting
-    // changes. APP_STL=c++_static is required — the engine uses
-    // std::string/vector/mutex (the ndk-build default STL is "system",
-    // which has no C++ standard library).
+    // changes. APP_STL / APP_ABI / APP_PLATFORM live in
+    // src/main/cpp/Application.mk (ndk-build reads it from the
+    // Android.mk directory); they are NOT passed as Gradle
+    // `arguments` — NdkBuildOptions has no such method in this AGP
+    // version (run 47875250778: "Could not find method arguments()").
     externalNativeBuild {
         ndkBuild {
             path 'src/main/cpp/Android.mk'
-            arguments "APP_STL=c++_static", "APP_ABI=arm64-v8a", "APP_PLATFORM=android-29"
         }
     }
     compileOptions {
