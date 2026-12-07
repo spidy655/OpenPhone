@@ -1,0 +1,32 @@
+# OpenPhone Phase 2 (M2.2) — host test build.
+# Runs on x86_64 Linux (this VM). Builds the guest test programs and the
+# host test harness, then runs it. No Android SDK/Gradle needed.
+CXX ?= g++
+CC ?= gcc
+CXXFLAGS ?= -std=c++17 -Wall -Wextra -g -O1
+NATIVE := ../native
+
+all: test
+
+test_guest: test_guest.c
+	$(CC) -pie -fPIE -O1 -o $@ $<
+
+test_guest_staticpie: test_guest.c
+	$(CC) -static-pie -O1 -o $@ $<
+
+libtest_lib.so: test_lib.c
+	$(CC) -shared -fPIC -O1 -o $@ $<
+
+host_test: main.cpp $(NATIVE)/elf_loader.cpp $(NATIVE)/binder.cpp $(NATIVE)/trampoline.S
+	$(CXX) $(CXXFLAGS) -o $@ main.cpp $(NATIVE)/elf_loader.cpp $(NATIVE)/binder.cpp $(NATIVE)/trampoline.S -pthread
+
+guest_runner: run_guest.cpp $(NATIVE)/elf_loader.cpp $(NATIVE)/trampoline.S
+	$(CXX) $(CXXFLAGS) -o $@ run_guest.cpp $(NATIVE)/elf_loader.cpp $(NATIVE)/trampoline.S -pthread
+
+test: test_guest test_guest_staticpie libtest_lib.so host_test
+	./host_test
+
+clean:
+	rm -f test_guest test_guest_staticpie libtest_lib.so host_test
+
+.PHONY: all test clean
