@@ -14,7 +14,7 @@ fi
 cd "$(dirname "$0")"
 "$CLANG" --sysroot="$SYSROOT" -std=c++17 -Wall -Wextra -fPIC -shared \
   -o /tmp/libguestengine-arm64.so \
-  native/elf_loader.cpp native/binder.cpp native/virt_devices.cpp native/trampoline.S native/guest_engine_jni.cpp \
+  native/elf_loader.cpp native/binder.cpp native/virt_devices.cpp native/syscall_trap.cpp native/trampoline.S native/guest_engine_jni.cpp \
   -llog -ldl -pthread
 echo "arm64 libguestengine.so built OK: $(stat -c%s /tmp/libguestengine-arm64.so) bytes"
 file /tmp/libguestengine-arm64.so || true
@@ -25,4 +25,6 @@ file /tmp/libguestengine-arm64.so || true
   native/binder.cpp -o /tmp/binder-arm64.o
 "$CLANG" --sysroot="$SYSROOT" -std=c++17 -Wall -Wextra -c \
   native/virt_devices.cpp -o /tmp/virt_devices-arm64.o
+"$CLANG" --sysroot="$SYSROOT" -std=c++17 -Wall -Wextra -c \
+  native/syscall_trap.cpp -o /tmp/syscall_trap-arm64.o
 echo "arm64 core objects built OK"
