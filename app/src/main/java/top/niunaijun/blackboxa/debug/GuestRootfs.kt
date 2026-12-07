@@ -38,7 +38,7 @@ object GuestRootfs {
     const val ASSET_NAME = "guest-rootfs.zip"
 
     /** Bump when the rootfs content changes; forces re-extraction. */
-    const val VERSION = "m2.3-1"
+    const val VERSION = "m2.3-2"
 
     private const val DIR_NAME = "guest-rootfs"
     private const val MARKER_NAME = ".version"
