@@ -459,8 +459,20 @@ Host phone (Android 16, kernel shared, no root, no flashing)
 - M2.2 boot-to-shell — معیار: guest init بالا می‌آید، `adb shell`
   داخلی `getprop ro.build.version.release` = 10 می‌دهد. [~] نیمه‌کاره:
   لودر ELF + Binder stub روی هاست اثبات شد (جزئیات در
-  `docs/PHASE2-M2.2.md`) ولی guest init هنوز بوت نمی‌شود؛ ایمیج
-  سیستم AOSP 10 هنوز تهیه نشده و syscall interposition هنوز نیست.
+  `docs/PHASE2-M2.2.md`) ولی guest init هنوز بوت نمی‌شود. پیشرفت
+  ۲۰۲۶-۱۲-۰۷: (۱) syscall interposition با PLT/GOT hook پیاده شد
+  (`guestengine/native/virt_devices.cpp`) — host-test حالا ۷۲ چک،
+  همه پاس؛ (۲) ایمیج واقعی مهمان تهیه شد: GSI رسمی AOSP 10 arm64
+  (QP1A.190711.020، SDK 29) در `aosp/gsi/system.img` (۱٫۵ گیگ،
+  با debugfs تایید شد؛ linker درست در `/system/bin/bootstrap/linker64`
+  است، نه `lib64/bootstrap/` — جزئیات در `docs/PHASE2-GSI.md`)؛
+  تارگت درست بیلد از سورس `gsi_arm64-userdebug` است، نه
+  `aosp_cf_arm64_phone`. بلوکر باقی‌مانده برای بوت: این VM ‏x86_64
+  است و مهمان arm64 — اجرای init روی این ماشین ممکن نیست (بدون
+  qemu-aarch64)؛ بوت واقعی باید روی گوشی arm64 (از طریق اپ) یا با
+  runner تحت qemu-user انجام شود. sync سورس r41 هم در پس‌زمینه
+  ادامه دارد و بیلد کامل GSI روی این VM با ۷٫۷ گیگ رم قابل‌اعتماد
+  نیست.
 - M2.3 boot-to-launcher — معیار: system_server + Launcher3 روی
   Surface میزبان دیده می‌شود. [ ]
 - M2.4 guest app launch — معیار: یک APK سبک داخل مهمان نصب و اجرا
