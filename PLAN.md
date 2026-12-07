@@ -366,3 +366,111 @@ py7zr برای فهرست فایل مهمان). خود REA نصب نبود. هی
 
 ## اصل ایزولاسیون (تصمیم کاربر 2026-12-06)
 هیچ اتفاقی روی گوشی کاربر نمی‌افتد؛ همه‌چیز داخل برنامه و نمونه مهمان است: ایمپورت رام، روت مهمان، GApps و کرنل/ایمیج اختصاصی فقط داخل فضای همان نمونه اعمال می‌شود. گوشی میزبان فلش نمی‌شود، روت نمی‌شود و پارتیشن‌هایش دست نمی‌خورد؛ حذف نمونه یعنی حذف کامل همان محیط.
+
+## Phase 2: real AOSP guest engine (فاز ۲ — موتور مهمان واقعی AOSP)
+
+وضعیت: طراحی + اسکلت، هنوز موتور کار نمی‌کند. GrapheneOS کنار گذاشته شد
+(تصمیم کاربر 2026-12-06/07)؛ هیچ ایمیج/کد GrapheneOS استفاده نمی‌شود.
+همچنین هیچ کد/رام/کتابخانه اختصاصی VPhoneGaGa استفاده نمی‌شود.
+
+### ۲.۱ انتخاب ایمیج مهمان
+
+- شاخه AOSP: `android-10.0.0_r41` (build `QQ3A.200805.001`، SDK 29،
+  security patch 2020-08-05؛ آخرین تگ پایدار Android 10).
+  تایید زنده 2026-12-07 با `git ls-remote`:
+  - `platform/manifest` tag `android-10.0.0_r41` = `066a31cd81a4e44acdf9876f2df0beec2f4c5a84`
+  - `device/google/cuttlefish` همان تگ = `6b5392f721da788a395d2f63921f7cf9a21aa995`
+- محصول: `aosp_cf_arm64_phone` (Cuttlefish arm64، فقط 64 بیت) از
+  `device/google/cuttlefish` — دستگاه مجازی مرجع AOSP، بدون نیاز به
+  device tree گوشی واقعی. چرا نه GSI عمومی؟ GSI برای فلش روی گوشی
+  واقعی طراحی شده و vendor/host HAL می‌خواهد؛ Cuttlefish از اول برای
+  اجرای مجازی ساخته شده و virtio-gpu/virtio-input دارد.
+- نکته مهم: Cuttlefish روی PC با KVM/crosvm اجرا می‌شود، نه داخل
+  برنامه اندروید. داخل OpenPhone ما «کرنل واقعی» بوت نمی‌کنیم؛
+  باینری‌های userspace ایمیج (init، zygote، system_server، سرویس‌ها)
+  را با لودر ELF خودمان روی کرنل میزبان اجرا می‌کنیم (مدل VPhoneGaGa،
+  ولی پیاده‌سازی تمیز از صفر). پس ایمیج Cuttlefish منبع باینری/پیکربندی
+  است، نه چیزی که مستقیم بوت شود؛ کرنل/بوت‌لودر crosvm آن استفاده نمی‌شود.
+
+### ۲.۲ معماری بوت داخل برنامه
+
+```
+Host phone (Android 16, kernel shared, no root, no flashing)
+ └─ OpenPhone app process
+     ├─ Container engine (Phase 1, BlackBox) — کار می‌کند، دست نمی‌خورد
+     └─ Guest engine (Phase 2, new) — UserKernel (user-space kernel)
+         ├─ ELF loader: guest linker + guest .so/.dex روی کرنل میزبان
+         ├─ User-space Binder: /dev/binder مجازی (socketpair + parcel
+         │   router)؛ servicemanager مجازی؛ هر سرویس guest یک node دارد
+         ├─ Guest init → zygote → system_server (ActivityManager،
+         │   WindowManager، PackageManager مهمان) — جدا از میزبان
+         ├─ Virtual devices: /dev/input (تزریق لمس/کلید)،
+         │   /dev/graphics (virglrenderer → SurfaceTexture میزبان)،
+         │   /dev/ashmem (memfd)، storage (فایل‌سیستم overlay)
+         ├─ Filesystem: system/readonly (اشتراکی، فقط‌خواندنی) +
+         │   data/cache جدا برای هر instance (مثل VPhoneGaGa)
+         └─ Network: VPNService میزبان + SOCKS5 (همان Phase 1)
+```
+
+- چه چیزی روی کرنل میزبان است: زمان‌بندی CPU، حافظه، GPU (از طریق
+  virgl)، شبکه، فایل‌سیستم فیزیکی. مهمان کرنل جدا ندارد.
+- چه چیزی مهمان است: کل userspace اندروید ۱۰ — init، سرویس‌های
+  سیستمی، اپ‌ها، داده‌ها، UIDها، مجوزها.
+
+### ۲.۳ سخت‌ترین قسمت (صادقانه)
+
+1. **User-space Binder + سازگاری init با میزبان اندروید ۱۶** — قلب
+   کار و ماه‌ها زمان. Binder واقعی یک درایور کرنل است؛ ما باید
+   پروتکل parcel، reference counting، death notification و
+   thread-pool آن را در userspace بازسازی کنیم و init اندروید ۱۰ را
+   راضی کنیم روی کرنل ۶.x میزبان (با SELinux میزبان) بالا بیاید.
+2. **گرافیک** — virglrenderer (MIT) + virtio-gpu guest driver؛
+   بدون آن فقط software rendering (کند) داریم.
+3. **سازگاری ۳۲/۶۴ بیت** — مهمان arm64 بومی اجرا می‌شود؛ کد ۳۲ بیتی
+   نیاز به QEMU user-mode دارد (مثل libtranslator در VPhoneGaGa)؛
+   فاز اول فقط arm64.
+
+### ۲.۴ اجزای قابل استفاده مجدد (اوپن‌سورس)
+
+- AOSP android-10.0.0_r41 (Apache-2.0) — ایمیج مهمان.
+- virglrenderer (MIT) — رندر GPU.
+- QEMU user-mode (GPL-2.0) — فقط برای اجرای باینری ۳۲ بیتی؛ اگر
+  استفاده شود، کد آن باید جدا و با لایسنس GPL منتشر شود.
+- libgbinder / gbinder (LGPL-2.1) — مرجع پیاده‌سازی پروتکل Binder
+  در userspace (Waydroid از آن استفاده می‌کند)؛ مطالعه/اقتباس با
+  رعایت لایسنس.
+- Waydroid (GPL-3.0) — مرجع معماری container + binderfs/ashmem؛
+  روی لینوکس PC است، نه اندروید؛ کپی مستقیم نمی‌شود، فقط درس معماری.
+
+### ۲.۵ GMS / Play Integrity در مهمان واقعی
+
+- بدون GMS ممتاز: گوگل را داخل ایمیج نمی‌پزیم (لایسنس گوگل اجازه نمی‌دهد).
+- گزینه‌ها (بعداً): microG اوپن‌سورس، یا GAppsِ کاربر (خودش تامین می‌کند)
+  روی لایه نوشتنی نمونه.
+- Play Integrity داخل VM تقریباً قطعاً رد می‌شود (گوگل محیط مجازی را
+  دستگاه سالم نمی‌داند)؛ پس Plato و بانک‌ها در مهمان کار نمی‌کنند.
+  این را صادقانه می‌گوییم، نه وعده.
+
+### ۲.۶ بودجه و مایل‌ستون‌ها
+
+- RAM مهمان: هدف 1–1.5GB (system_server + یک اپ)؛ گوشی تست 8GB+ دارد.
+- Storage هر نمونه: system اشتراکی ~1.1GB + data جدا (شروع 512MB).
+- M2.1 طراحی (این بخش + spec بوت) — معیار: سند کامل و tag تاییدشده. [x]
+- M2.2 boot-to-shell — معیار: guest init بالا می‌آید، `adb shell`
+  داخلی `getprop ro.build.version.release` = 10 می‌دهد. [ ]
+- M2.3 boot-to-launcher — معیار: system_server + Launcher3 روی
+  Surface میزبان دیده می‌شود. [ ]
+- M2.4 guest app launch — معیار: یک APK سبک داخل مهمان نصب و اجرا
+  می‌شود. [ ]
+- M2.5 smoothness — معیار: اسکرول روان، cold start < 5s، بدون کرش
+  در ۱۰ دقیقه استفاده. [ ]
+
+### ۲.۷ قدم اول انجام‌شده در این جلسه
+
+- Tag ایمیج با `git ls-remote` تایید شد (بالا).
+- `app/.../debug/GuestEngine.kt`: اسکلت interface موتور مهمان
+  (boot phases، bootInstance/stopInstance، وضعیت بوت) + stub که
+  فقط لاگ می‌کند؛ هیچ guestای بوت نمی‌شود.
+- `docs/PHASE2-BOOT-SPEC.md`: spec ترتیب بوت (init → zygote →
+  system_server → launcher) و نقاط اتصال به UserKernelApi.
+- هنوز اثبات‌نشده: هیچ‌کدام از M2.2 به بعد؛ حتی لودر ELF هم نوشته نشده.
