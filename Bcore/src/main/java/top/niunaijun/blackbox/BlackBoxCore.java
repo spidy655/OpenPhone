@@ -153,6 +153,25 @@ public class BlackBoxCore extends ClientConfiguration {
         return get().mHostUserId;
     }
 
+    /**
+     * Island/work-profile fix: a guest app runs as a BlackBox virtual user
+     * (0 for instance 0), but its process really runs as the host user
+     * (10 inside an Island work profile, 0 in the primary profile). A real
+     * system service rejects any call that asks to run as a different user
+     * (SecurityException, needs INTERACT_ACROSS_USERS; a window add fails with
+     * BadTokenException "requested userId is not valid"), so a userId forwarded
+     * to a real service must be the host user. Special handles (USER_ALL,
+     * USER_CURRENT, ...) pass through untouched. In the primary profile this
+     * is the identity mapping (0 -> 0), so the working primary path is
+     * unchanged.
+     */
+    public static int toHostUserId(int userId) {
+        if (userId < 0) {
+            return userId;
+        }
+        return getHostUserId();
+    }
+
     public static Context getContext() {
         return sContext;
     }
