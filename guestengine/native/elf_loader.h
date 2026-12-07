@@ -101,12 +101,21 @@ uintptr_t lookup_symbol(const LoadedImage& img, const char* name);
 bool apply_relocations(const LoadedImage& img);
 
 // Run a loaded program in a forked child with a fresh stack + auxv.
-// Returns the child's waitpid status, or -1 on fork/wait failure.
-// Use WIFEXITED/WEXITSTATUS on the result. The parent process is
-// untouched; the child jumps to the program (or interpreter) entry.
+// Returns the child's waitpid status, -1 on fork/wait failure, or -2
+// when timeout_seconds > 0 and the guest was still running after that
+// many seconds (the whole guest process group is SIGKILLed first —
+// the child calls setpgid(0, 0) after fork so -pid is the guest's
+// group). timeout_seconds == 0 (the default) waits forever, as
+// before. Use WIFEXITED/WEXITSTATUS on a non-negative result. The
+// parent process is untouched; the child jumps to the program (or
+// interpreter) entry.
+// (M2.3: the timeout exists because guest init never exits — a phone
+// boot test would otherwise block in waitpid forever. A timeout on
+// init means "still running", which is the boot signal, not a crash.)
 int run_program(const LoadedProgram& prog,
                 const std::vector<std::string>& argv,
-                const std::vector<std::string>& envp);
+                const std::vector<std::string>& envp,
+                int timeout_seconds = 0);
 
 // Like run_program, but the child runs with PLT/GOT syscall hooks
 // installed: before forking, the loader overwrites the executable
@@ -121,7 +130,8 @@ int run_program(const LoadedProgram& prog,
 // installed after it has run.
 int run_program_hooked(const LoadedProgram& prog,
                        const std::vector<std::string>& argv,
-                       const std::vector<std::string>& envp);
+                       const std::vector<std::string>& envp,
+                       int timeout_seconds = 0);
 
 // All images mapped so far (load_program/load_library registry), in
 // load order. The interposition layer uses it to find GOT slots to
