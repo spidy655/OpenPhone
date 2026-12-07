@@ -17,7 +17,11 @@
 //    install_interposition_hooks(); images the guest linker maps at
 //    runtime are patched by the run_program_hooked shim after the
 //    linker relocates them. Raw syscall instructions and calls that
-//    do not go through a patched PLT slot still bypass the hooks.
+//    do not go through a patched PLT slot still bypass the hooks —
+//    EXCEPT syscalls the host seccomp filter traps: those arrive as
+//    SIGSYS and are emulated by the trap handler
+//    (native/syscall_trap.cpp, M2.3 SIGSYS fix), which resumes the
+//    guest with a fake return value.
 //  - No TLS setup of its own: relies on the loaded program's own
 //    _start (glibc/bionic) to set TLS up from the stack/auxv we build.
 //  - 16 KiB host pages (Android 15+) vs 4 KiB guest pages: segment
