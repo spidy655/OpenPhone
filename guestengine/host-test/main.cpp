@@ -39,11 +39,18 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
+
+#include <linux/audit.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
 
 #include "../native/binder.h"
 #include "../native/elf_loader.h"
+#include "../native/syscall_trap.h"
 #include "../native/virt_devices.h"
 #include "test_binder_common.h"
 
@@ -444,6 +451,63 @@ static void test_timeout() {
     CHECK(status == -2, "run_program with 2s timeout returns -2 (got %d)", status);
 }
 
+static void test_syscall_trap() {
+    std::printf("== syscall trap: SIGSYS emulation under seccomp TRAP filter ==\n");
+    // Install a seccomp filter in THIS process that traps SYS_mount
+    // with SECCOMP_RET_TRAP — the same mechanism as the Android app
+    // filter — then prove the handler emulates it instead of dying.
+    // This test must run LAST: the filter is inherited by every child
+    // forked afterwards and cannot be removed from this process.
+    const std::string trap_log = "/tmp/guestengine-trap.log";
+    ::unlink(trap_log.c_str());
+    set_syscall_trap_log_path(trap_log);
+    CHECK(install_syscall_trap_handler(), "install_syscall_trap_handler()");
+    struct sock_filter filter[] = {
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
+                 (unsigned int)offsetof(struct seccomp_data, nr)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_mount, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    };
+    struct sock_fprog prog = {
+        .len = (unsigned short)(sizeof(filter) / sizeof(filter[0])),
+        .filter = filter,
+    };
+    CHECK(::prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0,
+          "prctl(PR_SET_NO_NEW_PRIVS)");
+    CHECK(::prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog) == 0,
+          "prctl(PR_SET_SECCOMP, TRAP mount)");
+    // In-process: a raw mount syscall is trapped and emulated to 0
+    // instead of killing the process with SIGSYS.
+    long r = ::syscall(SYS_mount, "tmpfs", "/tmp/guestengine-mount-test",
+                       "tmpfs", 0, nullptr);
+    CHECK(r == 0, "raw syscall(SYS_mount) trapped+emulated -> %ld (want 0)", r);
+    // Guest path: test_guest_mount calls mount() through glibc inside
+    // a loader-forked child (which installs the handler itself via
+    // install_guest_fault_handler) and must exit 42.
+    LoadedProgram mprog = load_program("./test_guest_mount",
+                                       {"/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu"});
+    CHECK(mprog.ok, "load_program(test_guest_mount) ok (err=%s)", mprog.error.c_str());
+    if (mprog.ok) {
+        int status = run_program(mprog, {"./test_guest_mount"}, {});
+        CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 42,
+              "guest mount() emulated, exited 42 (status=0x%x)", (unsigned)status);
+    }
+    // The trap log recorded the calls (in-process + guest).
+    FILE* f = std::fopen(trap_log.c_str(), "r");
+    std::string logged;
+    if (f) {
+        char buf[1024];
+        size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
+        std::fclose(f);
+        if (n > 0) logged.assign(buf, n);
+    }
+    CHECK(logged.find("mount") != std::string::npos,
+          "trap log names the trapped syscall (found %zu bytes)", logged.size());
+    CHECK(logged.find("ret=0") != std::string::npos,
+          "trap log shows emulated ret=0");
+}
+
 int main() {
     set_log_fn([](int level, const char* msg) {
         std::fprintf(stderr, "[test log %d] %s\n", level, msg);
@@ -457,6 +521,8 @@ int main() {
     test_interposition_shim();
     test_rootfs_redirect();
     test_timeout();
+    // LAST: installs a seccomp filter in this process (irreversible).
+    test_syscall_trap();
     std::printf("== %s (%d failure(s)) ==\n", g_failures == 0 ? "ALL PASS" : "FAILURES",
                 g_failures);
     return g_failures == 0 ? 0 : 1;
