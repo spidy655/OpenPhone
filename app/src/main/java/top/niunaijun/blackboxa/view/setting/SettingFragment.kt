@@ -11,6 +11,8 @@ import top.niunaijun.blackboxa.app.AppManager
 import top.niunaijun.blackboxa.util.toast
 import top.niunaijun.blackboxa.view.gms.GmsManagerActivity
 import top.niunaijun.blackboxa.debug.DebugLog
+import top.niunaijun.blackboxa.debug.GuestEngine
+import top.niunaijun.blackboxa.debug.RealGuestEngine
 import android.content.Intent
 
 class SettingFragment : PreferenceFragmentCompat() {
@@ -50,6 +52,7 @@ class SettingFragment : PreferenceFragmentCompat() {
 
         initGuestRoot()
         initDebugLog()
+        initAospGuestTest()
     }
 
     private fun initGms() {
@@ -116,6 +119,46 @@ class SettingFragment : PreferenceFragmentCompat() {
                 DebugLog.log("GUEST_ROOT", "instance=0 enabled=false")
                 true
             }
+        }
+    }
+
+    /**
+     * Phase 2 (M2.3) manual test entry: "Test AOSP guest boot".
+     * Runs the guest probe, then AOSP 10 guest init, on a background
+     * thread and writes every phase + result to the existing debug
+     * log. Manual only — it never runs at app start — and it never
+     * touches the Phase 1 guest launch path.
+     */
+    private fun initAospGuestTest() {
+        findPreference<Preference>("aosp_guest_boot_test")?.setOnPreferenceClickListener {
+            DebugLog.log("GUESTENGINE", "op=testBoot result=STARTED source=settings")
+            toast(R.string.aosp_guest_boot_test_started)
+            Thread {
+                val result = try {
+                    RealGuestEngine(requireContext().applicationContext).bootInstance(0)
+                } catch (e: Exception) {
+                    DebugLog.log(
+                        "GUESTENGINE",
+                        "op=testBoot result=EXCEPTION " +
+                            "error=${e.javaClass.simpleName}: ${e.message}"
+                    )
+                    GuestEngine.Result.Error(
+                        GuestEngine.BootPhase.FAILED,
+                        "exception: ${e.message}"
+                    )
+                }
+                val msg = when (result) {
+                    is GuestEngine.Result.Ok ->
+                        getString(R.string.aosp_guest_boot_test_done, result.phase.name)
+                    is GuestEngine.Result.Error ->
+                        getString(R.string.aosp_guest_boot_test_failed, result.message)
+                    GuestEngine.Result.NotImplemented ->
+                        getString(R.string.aosp_guest_boot_test_unavailable)
+                }
+                DebugLog.log("GUESTENGINE", "op=testBoot result=DONE detail=$msg")
+                activity?.runOnUiThread { toast(msg) }
+            }.start()
+            true
         }
     }
 
