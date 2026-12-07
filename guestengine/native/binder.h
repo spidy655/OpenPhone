@@ -22,12 +22,18 @@
 //    -> reply [i32 status][u32 reply_len][reply...].
 //
 // What it does NOT do yet:
-//  - No file-descriptor passing (no SCM_RIGHTS), no death
-//    notifications, no refcounting, no oneway async delivery, no
-//    thread pool — transactions are synchronous request/reply.
-//  - No ioctl emulation: guest code that opens the real /dev/binder
-//    still talks to the host driver. Routing guest Binder traffic
-//    here requires the syscall-interposition layer (next M2.2 step).
+//  - No file-descriptor passing (no SCM_RIGHTS), no oneway async
+//    delivery, no thread pool — transactions are synchronous
+//    request/reply. Refcounting and death notifications ARE tracked
+//    (BinderRouter::acquireRef/releaseRef/requestDeathNotification,
+//    adapted from the user-supplied vphone-oss clean-room skeleton's
+//    node/ref tables — see docs/PHASE2-VPHONE-OSS.md); a local binder
+//    object published by the guest gets a handle, but incoming
+//    transactions to it are answered -ENOSYS until server-side
+//    delivery exists (M2.4).
+//  - No ioctl emulation in this file: that lives in virt_devices.cpp
+//    (handle_binder_ioctl parses BINDER_WRITE_READ / BC_* and routes
+//    through BinderChannel to this router).
 
 #pragma once
 
@@ -87,6 +93,16 @@ private:
 // A service handler: transact(code, data, reply) -> 0 on success.
 using ServiceHandler = std::function<int32_t(uint32_t code, Parcel& data, Parcel* reply)>;
 
+// Reference counts for one handle, mirroring the kernel driver's
+// binder_ref (strong/weak counts per node). The driver tracks these
+// from BC_ACQUIRE/BC_RELEASE (strong) and BC_INCREFS/BC_DECREFS
+// (weak); when the last strong ref goes away it fires any death
+// notification registered for the handle (BR_DEAD_BINDER).
+struct BinderRefCounts {
+    int32_t strong = 0;
+    int32_t weak = 0;
+};
+
 class BinderRouter {
 public:
     static constexpr int32_t kServiceManagerHandle = 0;
@@ -96,6 +112,33 @@ public:
     bool hasService(const std::string& name) const;
     int32_t handleFor(const std::string& name) const;
     std::vector<std::string> listServices() const;
+
+    // Reference counting (BC_ACQUIRE/BC_RELEASE/BC_INCREFS/BC_DECREFS).
+    // Handle 0 (the context manager) is always valid. Returns false
+    // when the handle is unknown. Releasing the last strong ref fires
+    // any death notification registered for the handle (see below).
+    bool acquireRef(int32_t handle, bool strong);
+    bool releaseRef(int32_t handle, bool strong);
+    bool refCounts(int32_t handle, BinderRefCounts* out) const;
+
+    // Death notifications (BC_REQUEST/CLEAR_DEATH_NOTIFICATION).
+    // Returns false when the handle is unknown.
+    bool requestDeathNotification(int32_t handle, uint64_t cookie);
+    bool clearDeathNotification(int32_t handle, uint64_t cookie);
+    // Drain death events queued by releaseRef: each entry is
+    // (handle, cookie); the caller writes BR_DEAD_BINDER + cookie
+    // into the next BINDER_WRITE_READ read buffer for them.
+    std::vector<std::pair<int32_t, uint64_t>> takeDeadBinderEvents();
+
+    // Register a local binder object published by the guest: a
+    // flat_binder_object of type BINDER_TYPE_BINDER seen in a
+    // transaction's offsets array. The driver assigns it a handle so
+    // later transactions can address it; until incoming delivery
+    // exists it is backed by a stub handler that logs and returns
+    // -ENOSYS. Returns the new handle, or -1.
+    int32_t registerLocalBinder(uint64_t binder, uint64_t cookie);
+    bool isLocalBinder(int32_t handle) const;
+    int localBinderCount() const;
 
     // Route one transaction. Handles the virtual ServiceManager
     // (handle 0) internally; everything else goes to the registered
@@ -112,6 +155,12 @@ private:
     std::map<std::string, int32_t> by_name_;
     std::map<int32_t, ServiceHandler> by_handle_;
     std::map<int32_t, std::string> names_;
+    std::map<int32_t, BinderRefCounts> refs_;
+    // handle -> cookies with a live death notification.
+    std::map<int32_t, std::vector<uint64_t>> death_notifications_;
+    // Queued (handle, cookie) pairs whose BR_DEAD_BINDER is due.
+    std::vector<std::pair<int32_t, uint64_t>> dead_events_;
+    std::map<int32_t, std::pair<uint64_t, uint64_t>> local_binders_;
     int32_t next_handle_ = 1;
 };
 
