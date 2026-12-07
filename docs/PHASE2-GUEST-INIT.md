@@ -82,12 +82,15 @@ proof for guest-init is the phone test below, not this reasoning.
 ## Evidence (host)
 
 - Host suite: **101/101 PASS, 0 FAIL** (was 94; +4 guest-init
-  oneshot checks, +3 KILL-filter checks).
+  oneshot checks, +3 KILL-filter checks). (Later M2.4 work grew the
+  suite — see docs/PHASE2-VPHONE-OSS.md for the current count.)
 - `test_guest_init`: guest-init `--oneshot` through
   `run_program_hooked` with the manager pointed at a fake rootfs
   (build.prop says release 10) exits 42; the log shows the
   redirect serving `/system/build.prop` and `/dev/binder` opening
-  as a virtual fd.
+  as a virtual fd. Since the M2.4 vfs integration the init also
+  checks `/proc/meminfo` (exit 46 when it is not the virtual
+  filesystem's content) and writes `vfs=ok` to the result file.
 - `test_guest_init_kill_filter` (runs last): a SECCOMP_RET_KILL
   filter for all 39 blocked syscalls is installed in-process, then
   guest-init `--oneshot` still exits 42 — the init genuinely never
