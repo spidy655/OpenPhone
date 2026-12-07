@@ -511,6 +511,23 @@ Host phone (Android 16, kernel shared, no root, no flashing)
   createService/createJobService (bind ناموفق → رد bind به‌جای
   کرش کل فرایند). بوت init روی گوشی هنوز اثبات نشده — تست بعدی
   کاربر (probe با mount) شاخه‌ی بعدی را معلوم می‌کند.
+  نتیجه‌ی آزمایش ۲۰۲۶-۱۲-۰۸ ۰۱:۴۹ تهران (rootfs m2.3-2): شاخه
+  **KILL** ثابت شد — هندلر نصب بود (`[traps: installed;]`) ولی
+  صفر call به دام افتاد و probe روی mount() با سیگنال ۳۱ مرد؛
+  یعنی فیلتر seccomp این شیائومی KILL برمی‌گرداند نه TRAP و
+  هیچ هندلری نمی‌تواند اجرا شود. pivot به M2.4: init سفارشی
+  guest-mode (`guestengine/native/guest_init.c`) که هیچ syscall
+  مسدودشده‌ای نمی‌زند (فقط open/read/write/close/nanosleep +
+  property و binder مجازی)، نتیجه را در فایل می‌نویسد و برای
+  همیشه می‌خوابد؛ بیلد واقعی AOSP init از سورس در این جلسه ممکن
+  نیست (sync ناقص است، `system/core/init` نیست؛ بیلد Soong هم
+  رم/دیسک بیشتری از این VM می‌خواهد). host-test حالا ۱۰۱ چک،
+  همه پاس — از جمله تست KILL-filter که guest-init با فیلتر
+  SECCOMP_RET_KILL روی ۳۹ syscall مسدودشده باز exit 42 می‌دهد.
+  rootfs نسخه m2.4-1 (guest-init + probe جدید که mount را فقط
+  با `--mount-test` می‌زند). جزئیات در `docs/PHASE2-GUEST-INIT.md`
+  و قانون طراحی آینده در `docs/PHASE2-SIGSYS.md`. تست گوشی هنوز
+  اثبات نشده.
 - M2.3 boot-to-launcher — معیار: system_server + Launcher3 روی
   Surface میزبان دیده می‌شود. [ ]
 - M2.4 guest app launch — معیار: یک APK سبک داخل مهمان نصب و اجرا
