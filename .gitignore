@@ -1,0 +1,11 @@
+.gradle/
+build/
+app/build/
+Bcore/build/
+black-reflection/build/
+compiler/build/
+local.properties
+toolchain/
+upstream-NewBlackbox/
+*.iml
+.idea/

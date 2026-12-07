@@ -1,0 +1,212 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+
+    
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
+
+
+    <!-- OpenPhone permission trims: see PERMISSIONS.md -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCOUNT_MANAGER" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" tools:node="remove" />
+    <uses-permission android:name="android.permission.AUTHENTICATE_ACCOUNTS" tools:node="remove" />
+    <uses-permission android:name="android.permission.BODY_SENSORS" tools:node="remove" />
+    <uses-permission android:name="android.permission.BODY_SENSORS_BACKGROUND" tools:node="remove" />
+    <uses-permission android:name="android.permission.BROADCAST_SMS" tools:node="remove" />
+    <uses-permission android:name="android.permission.BROADCAST_WAP_PUSH" tools:node="remove" />
+    <uses-permission android:name="android.permission.CALL_PHONE" tools:node="remove" />
+    <uses-permission android:name="android.permission.GET_ACCOUNTS" tools:node="remove" />
+    <uses-permission android:name="android.permission.GET_CLIPS" tools:node="remove" />
+    <uses-permission android:name="android.permission.MANAGE_ACCOUNTS" tools:node="remove" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:node="remove" />
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:node="remove" />
+    <uses-permission android:name="android.permission.PROCESS_OUTGOING_CALLS" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_CELL_BROADCASTS" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_CLIPS" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_LOGS" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_OWNER_DATA" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_PRECISE_PHONE_STATE" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_PROFILE" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_SMS" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_SOCIAL_STREAM" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_USER_DICTIONARY" tools:node="remove" />
+    <uses-permission android:name="android.permission.RECEIVE_MMS" tools:node="remove" />
+    <uses-permission android:name="android.permission.RECEIVE_SMS" tools:node="remove" />
+    <uses-permission android:name="android.permission.SEND_SMS" tools:node="remove" />
+    <uses-permission android:name="android.permission.SUBSCRIBED_FEEDS_READ" tools:node="remove" />
+    <uses-permission android:name="android.permission.SUBSCRIBED_FEEDS_WRITE" tools:node="remove" />
+    <uses-permission android:name="android.permission.USE_CREDENTIALS" tools:node="remove" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" tools:node="remove" />
+    <uses-permission android:name="android.permission.WRITE_CALL_LOG" tools:node="remove" />
+    <uses-permission android:name="android.permission.WRITE_CLIPS" tools:node="remove" />
+    <uses-permission android:name="android.permission.WRITE_CONTACTS" tools:node="remove" />
+    <uses-permission android:name="android.permission.WRITE_OWNER_DATA" tools:node="remove" />
+    <uses-permission android:name="android.permission.WRITE_PROFILE" tools:node="remove" />
+    <uses-permission android:name="android.permission.WRITE_SMS" tools:node="remove" />
+    <uses-permission android:name="android.permission.WRITE_SOCIAL_STREAM" tools:node="remove" />
+    <uses-permission android:name="android.permission.WRITE_USER_DICTIONARY" tools:node="remove" />
+    <uses-permission android:name="android.provider.Telephony.SMS_RECEIVED" tools:node="remove" />
+    <uses-permission android:name="cn.nubia.launcher.permission.READ_SETTINGS" tools:node="remove" />
+    <uses-permission android:name="com.actionlauncher.playstore.permission.READ_SETTINGS" tools:node="remove" />
+    <uses-permission android:name="com.anddoes.launcher.permission.READ_SETTINGS" tools:node="remove" />
+    <uses-permission android:name="com.anddoes.launcher.permission.UPDATE_COUNT" tools:node="remove" />
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" tools:node="remove" />
+    <uses-permission android:name="com.android.browser.permission.READ_HISTORY_BOOKMARKS" tools:node="remove" />
+    <uses-permission android:name="com.android.browser.permission.WRITE_HISTORY_BOOKMARKS" tools:node="remove" />
+    <uses-permission android:name="com.android.launcher.permission.INSTALL_SHORTCUT" tools:node="remove" />
+    <uses-permission android:name="com.android.launcher.permission.READ_SETTINGS" tools:node="remove" />
+    <uses-permission android:name="com.android.launcher.permission.UNINSTALL_SHORTCUT" tools:node="remove" />
+    <uses-permission android:name="com.android.launcher.permission.WRITE_SETTINGS" tools:node="remove" />
+    <uses-permission android:name="com.android.launcher2.permission.READ_SETTINGS" tools:node="remove" />
+    <uses-permission android:name="com.android.launcher3.permission.READ_SETTINGS" tools:node="remove" />
+    <uses-permission android:name="com.android.vending.BILLING" tools:node="remove" />
+    <uses-permission android:name="com.android.vending.CHECK_LICENSE" tools:node="remove" />
+    <uses-permission android:name="com.android.voicemail.permission.ADD_VOICEMAIL" tools:node="remove" />
+    <uses-permission android:name="com.android.voicemail.permission.READ_WRITE_ALL_VOICEMAIL" tools:node="remove" />
+    <uses-permission android:name="com.apusapps.launcher.permission.READ_SETTINGS" tools:node="remove" />
+    <uses-permission android:name="com.bbk.launcher2.permission.READ_SETTINGS" tools:node="remove" />
+    <uses-permission android:name="com.google.android.c2dm.permission.RECEIVE" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.ACCESS_BACKGROUND_LOCATION" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.ACCESS_COARSE_LOCATION" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.ACCESS_FINE_LOCATION" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.ACCESS_MEDIA_LOCATION" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.ACCESS_WIFI_STATE" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.ACTIVITY_RECOGNITION" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.AD_ID_NOTIFICATION" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.BLUETOOTH_ADVERTISE" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.BLUETOOTH_CONNECT" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.BLUETOOTH_SCAN" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.BODY_SENSORS" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.BODY_SENSORS_BACKGROUND" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.CAMERA" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.CHANGE_NETWORK_STATE" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.CHANGE_WIFI_STATE" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.FOREGROUND_SERVICE" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.FOREGROUND_SERVICE_CAMERA" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.FOREGROUND_SERVICE_DATA_SYNC" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.FOREGROUND_SERVICE_HEALTH" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.FOREGROUND_SERVICE_LOCATION" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.FOREGROUND_SERVICE_MICROPHONE" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.FOREGROUND_SERVICE_PHONE_CALL" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.FOREGROUND_SERVICE_SPECIAL_USE" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.INTERNET" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.MANAGE_EXTERNAL_STORAGE" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.NEARBY_WIFI_DEVICES" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.POST_NOTIFICATIONS" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.READ_APP_SPECIFIC_EXTERNAL_STORAGE" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.READ_CALENDAR" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.READ_CALL_LOG" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.READ_CONTACTS" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.READ_DEVICE_CONFIG" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.READ_EXTERNAL_STORAGE" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.READ_MEDIA_AUDIO" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.READ_MEDIA_IMAGES" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.READ_MEDIA_VIDEO" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.READ_PHONE_NUMBERS" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.READ_PHONE_STATE" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.READ_PRECISE_PHONE_STATE" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.RECORD_AUDIO" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.VIBRATE" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.WAKE_LOCK" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.WRITE_APP_SPECIFIC_EXTERNAL_STORAGE" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.WRITE_CALENDAR" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.WRITE_CALL_LOG" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.WRITE_CONTACTS" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove" />
+    <uses-permission android:name="com.google.android.launcher.permission.READ_SETTINGS" tools:node="remove" />
+    <uses-permission android:name="com.google.android.providers.gsf.permission.READ_GSERVICES" tools:node="remove" />
+    <uses-permission android:name="com.google.android.providers.talk.permission.READ_ONLY" tools:node="remove" />
+    <uses-permission android:name="com.google.android.providers.talk.permission.WRITE_ONLY" tools:node="remove" />
+    <uses-permission android:name="com.htc.launcher.permission.READ_SETTINGS" tools:node="remove" />
+    <uses-permission android:name="com.htc.launcher.permission.UPDATE_SHORTCUT" tools:node="remove" />
+    <uses-permission android:name="com.huawei.android.launcher.permission.CHANGE_BADGE" tools:node="remove" />
+    <uses-permission android:name="com.huawei.android.launcher.permission.READ_SETTINGS" tools:node="remove" />
+    <uses-permission android:name="com.huawei.android.launcher.permission.WRITE_SETTINGS" tools:node="remove" />
+    <uses-permission android:name="com.huawei.authentication.HW_ACCESS_AUTH_SERVICE" tools:node="remove" />
+    <uses-permission android:name="com.lenovo.launcher.permission.READ_SETTINGS" tools:node="remove" />
+    <uses-permission android:name="com.majeur.launcher.permission.UPDATE_BADGE" tools:node="remove" />
+    <uses-permission android:name="com.mx.launcher.permission.READ_SETTINGS" tools:node="remove" />
+    <uses-permission android:name="com.oppo.launcher.permission.READ_SETTINGS" tools:node="remove" />
+    <uses-permission android:name="com.oppo.launcher.permission.WRITE_SETTINGS" tools:node="remove" />
+    <uses-permission android:name="com.s.launcher.permission.READ_SETTINGS" tools:node="remove" />
+    <uses-permission android:name="com.samsung.android.providers.context.permission.READ_RECORD_AUDIO" tools:node="remove" />
+    <uses-permission android:name="com.samsung.android.providers.context.permission.WRITE_RECORD_AUDIO" tools:node="remove" />
+    <uses-permission android:name="com.samsung.android.providers.context.permission.WRITE_USE_APP_FEATURE_SURVEY" tools:node="remove" />
+    <uses-permission android:name="com.samsung.android.scloud.backup.lib.read" tools:node="remove" />
+    <uses-permission android:name="com.samsung.android.scloud.backup.lib.write" tools:node="remove" />
+    <uses-permission android:name="com.samsung.svoice.sync.ACCESS_SERVICE" tools:node="remove" />
+    <uses-permission android:name="com.samsung.svoice.sync.READ_DATABASE" tools:node="remove" />
+    <uses-permission android:name="com.samsung.svoice.sync.WRITE_DATABASE" tools:node="remove" />
+    <uses-permission android:name="com.sec.android.app.voicenote.Controller" tools:node="remove" />
+    <uses-permission android:name="com.sec.android.permission.LAUNCH_PERSONAL_PAGE_SERVICE" tools:node="remove" />
+    <uses-permission android:name="com.sec.android.permission.VOIP_INTERFACE" tools:node="remove" />
+    <uses-permission android:name="com.sec.android.provider.badge.permission.READ" tools:node="remove" />
+    <uses-permission android:name="com.sec.android.provider.badge.permission.WRITE" tools:node="remove" />
+    <uses-permission android:name="com.sec.android.settings.permission.SOFT_RESET" tools:node="remove" />
+    <uses-permission android:name="com.sonyericsson.home.permission.BROADCAST_BADGE" tools:node="remove" />
+    <uses-permission android:name="com.sonymobile.home.permission.PROVIDER_INSERT_BADGE" tools:node="remove" />
+    <uses-permission android:name="com.teslacoilsw.launcher.permission.READ_SETTINGS" tools:node="remove" />
+    <uses-permission android:name="com.tsf.shell.permission.READ_SETTINGS" tools:node="remove" />
+    <uses-permission android:name="me.everything.badger.permission.BADGE_COUNT_READ" tools:node="remove" />
+    <uses-permission android:name="me.everything.badger.permission.BADGE_COUNT_WRITE" tools:node="remove" />
+    <uses-permission android:name="sec.android.permission.READ_MSG_PREF" tools:node="remove" />
+
+    <application
+        android:name=".app.App"
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.BlackBox"
+        android:enableOnBackInvokedCallback="true"
+        tools:targetApi="n">
+        <activity
+            android:name=".view.fake.FollowMyLocationOverlay"
+            android:exported="false" />
+        <activity android:name=".view.setting.SettingActivity" />
+        <activity android:name=".view.gms.GmsManagerActivity" />
+        <activity
+            android:name=".view.main.WelcomeActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@style/WelcomeTheme">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".view.list.ListActivity" />
+        <activity android:name=".view.fake.FakeManagerActivity" />
+
+        <activity
+            android:name=".view.main.ShortcutActivity"
+            android:excludeFromRecents="true"
+            android:exported="true" />
+        <activity android:name=".view.main.MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
