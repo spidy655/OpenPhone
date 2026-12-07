@@ -148,6 +148,7 @@ class RealGuestEngine(private val appContext: Context) : GuestEngine {
             "GUESTENGINE",
             "instance=$instanceId op=probe prog=$rootfs/system/bin/guestprobe timeout=15"
         )
+        val probe = runNative(rootfs, "$rootfs/system/bin/guestprobe", emptyArray(), 15)
         // Result parsing must be robust to trailing fields: the JNI
         // layer appends " [traps: ...]" to every result (see
         // guest_engine_jni.cpp), so "OK:42 [traps: installed;]" is a
