@@ -134,8 +134,32 @@ class RealGuestEngine(private val appContext: Context) : GuestEngine {
             "OK:42" -> DebugLog.log(
                 "GUESTENGINE",
                 "instance=$instanceId op=probe result=PASS detail=$probe " +
-                    "meaning=guest property is 10 and rootfs redirect works"
+                    "meaning=guest property is 10 and rootfs redirect works (old probe, no mount test)"
             )
+            // New probe (rootfs m2.3-2): 45 means the mount test also
+            // passed — the SIGSYS trap handler is installed and
+            // emulating mount() on this phone. That is the decisive
+            // signal for the 2026-12-08 init SIGSYS: if the probe
+            // returns 45 but init still dies with SIGSYS and no
+            // [traps: ...], the fault is past first-stage mounts
+            // (exec resets handlers — see PHASE2-SIGSYS.md).
+            "OK:45" -> DebugLog.log(
+                "GUESTENGINE",
+                "instance=$instanceId op=probe result=PASS detail=$probe " +
+                    "meaning=guest property is 10, rootfs redirect works, AND mount() survived via the SIGSYS trap handler"
+            )
+            "OK:46" -> {
+                setPhase(instanceId, GuestEngine.BootPhase.FAILED)
+                DebugLog.log(
+                    "GUESTENGINE",
+                    "instance=$instanceId op=probe result=FAIL detail=$probe " +
+                        "meaning=property and redirect OK but mount() was refused — trap handler did not emulate it"
+                )
+                return GuestEngine.Result.Error(
+                    GuestEngine.BootPhase.FAILED,
+                    "probe: mount() refused, trap handler did not emulate ($probe)"
+                )
+            }
             "OK:43" -> {
                 setPhase(instanceId, GuestEngine.BootPhase.FAILED)
                 DebugLog.log(
