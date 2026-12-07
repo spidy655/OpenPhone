@@ -12,10 +12,12 @@
 // no VPhoneGaGa code, no GrapheneOS code, and no copied linker code.
 //
 // What it does NOT do yet (honest limits, see guestengine/README.md):
-//  - No syscall interposition: a guest binary that opens /dev/binder,
-//    /dev/ashmem or /dev/__properties__ still hits the host kernel.
-//    Virtualising those paths is the next M2.2 step (PLT/GOT hooks in
-//    the loaded guest libc, or a seccomp/ptrace layer).
+//  - Syscall interposition is PLT/GOT hooks (native/virt_devices.*):
+//    images relocated by this loader are patched by
+//    install_interposition_hooks(); images the guest linker maps at
+//    runtime are patched by the run_program_hooked shim after the
+//    linker relocates them. Raw syscall instructions and calls that
+//    do not go through a patched PLT slot still bypass the hooks.
 //  - No TLS setup of its own: relies on the loaded program's own
 //    _start (glibc/bionic) to set TLS up from the stack/auxv we build.
 //  - 16 KiB host pages (Android 15+) vs 4 KiB guest pages: segment
@@ -105,5 +107,57 @@ bool apply_relocations(const LoadedImage& img);
 int run_program(const LoadedProgram& prog,
                 const std::vector<std::string>& argv,
                 const std::vector<std::string>& envp);
+
+// Like run_program, but the child runs with PLT/GOT syscall hooks
+// installed: before forking, the loader overwrites the executable
+// entry point's first bytes with a jump to a small shim (see
+// trampoline.S); the guest linker relocates everything and jumps to
+// the entry as usual, landing in the shim, which restores the
+// original entry bytes, installs hooks for every image mapped in the
+// child, and jumps to the real entry. Without an interpreter (static
+// PIE) there is nothing to hook, so it behaves exactly like
+// run_program. This is the path the real guest uses: the guest linker
+// relocates everything inside the child, so hooks can only be
+// installed after it has run.
+int run_program_hooked(const LoadedProgram& prog,
+                       const std::vector<std::string>& argv,
+                       const std::vector<std::string>& envp);
+
+// All images mapped so far (load_program/load_library registry), in
+// load order. The interposition layer uses it to find GOT slots to
+// patch in images our loader relocated.
+std::vector<const LoadedImage*> registered_images();
+
+// ---- Thread pointer (TLS base) ---------------------------------------
+// The guest linker switches the thread pointer to the guest's TLS
+// before jumping to the entry point (x86-64 %fs via arch_prctl,
+// aarch64 TPIDR_EL0). Host-libc code running in the guest child —
+// the shim installer, the hook functions — reads TLS state (malloc
+// tcache, locale, errno) through the thread pointer, so it must run
+// with the HOST thread pointer and hand the guest's back before the
+// guest resumes. run_program_hooked saves the host value before
+// forking; host_thread_pointer_saved() returns it (0 when no hooked
+// fork has happened, i.e. plain host context where no switching is
+// needed).
+uintptr_t read_thread_pointer();
+void write_thread_pointer(uintptr_t tp);
+uintptr_t host_thread_pointer_saved();
+
+// ---- Parent mappings (for the process-wide hook scan) ----------------
+// The child inherits the host's own mappings (host libc, libstdc++,
+// the driver binary) alongside the guest's. The guest's ld.so maps
+// its libraries (guest libc, etc.) in the child, so the same file
+// (e.g. libc.so.6) can appear twice at different bases — and the
+// scan must use the GUEST's copy, not the host's: the two libcs lay
+// TLS out differently, so a symbol resolved from the host's copy
+// (e.g. open) would read/write the host's errno slot and the guest
+// would see a stale errno. run_program_hooked records the mappings
+// present before the fork; mapping_present_before_fork() reports
+// whether a (path, base) pair was already mapped in the parent.
+// The loader-registered exec/interp are in the parent's maps too
+// (mapped by load_program) but are genuine guest images, so the
+// scan exempts registry paths from this exclusion.
+void capture_parent_mappings();
+bool mapping_present_before_fork(const std::string& path, uintptr_t base);
 
 }  // namespace openphone::guest
