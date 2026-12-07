@@ -29,6 +29,13 @@
 //     paths and missing guest files alone.
 //  8. Run timeout (M2.3): a non-exiting guest run with a 2s timeout
 //     returns -2 after killing the guest process group.
+//  9. Guest init (M2.4): the custom guest-mode init (guest_init.c)
+//     verifies property 10 + build.prop + virtual /dev/binder and
+//     exits 42 in --oneshot mode, using only allowlisted syscalls.
+// 10. KILL-filter avoidance (M2.4, LAST): with a SECCOMP_RET_KILL
+//     filter for every syscall the trap handler used to emulate,
+//     the guest init still exits 42 — it never issues a blocked
+//     call, so the Xiaomi-style KILL filter cannot kill it.
 // Exit code 0 = all PASS, 1 = any FAIL.
 #include <cstdio>
 #include <cstdlib>
@@ -451,6 +458,84 @@ static void test_timeout() {
     CHECK(status == -2, "run_program with 2s timeout returns -2 (got %d)", status);
 }
 
+// M2.4: the custom guest init in --oneshot mode. Runs through
+// run_program_hooked like the real phone flow, with the active
+// interposition manager pointed at a fake rootfs whose build.prop
+// says release 10. The guest's __system_property_get is weak and
+// absent on glibc, so this exercises the build.prop fallback +
+// virtual /dev/binder open; the phone run exercises the hooked
+// property API as well.
+static void test_guest_init() {
+    std::printf("== guest init (M2.4): --oneshot verifies and exits 42 ==\n");
+    const std::string base = "/tmp/guestengine-guestinit-test";
+    ::system("rm -rf /tmp/guestengine-guestinit-test");
+    ::mkdir("/tmp/guestengine-guestinit-test", 0755);
+    ::mkdir("/tmp/guestengine-guestinit-test/system", 0755);
+    write_test_file(base + "/system/build.prop", "ro.build.version.release=10\n");
+    VirtualDeviceManager* mgr = active_manager();
+    CHECK(mgr != nullptr, "active interposition manager exists");
+    if (mgr) mgr->set_rootfs_prefix(base);
+    LoadedProgram prog = load_program("./guest_init",
+                                      {"/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu"});
+    CHECK(prog.ok, "load_program(guest_init) ok (err=%s)", prog.error.c_str());
+    if (!prog.ok) return;
+    CHECK(prog.interp.ok, "interpreter loaded: %s", prog.interp.path.c_str());
+    int status = run_program_hooked(prog, {"./guest_init", "--oneshot"}, {});
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 42,
+          "guest init --oneshot exited 42 (status=0x%x)", (unsigned)status);
+}
+
+// M2.4: the avoidance proof. Installs a SECCOMP_RET_KILL filter for
+// every syscall the trap handler used to emulate (the exact set in
+// syscall_trap.cpp), then runs the guest init again. Under a KILL
+// filter there is no handler to save a guest that issues one of
+// these — the phone proved that on 2026-12-08 — so exit 42 here
+// means the init genuinely never makes a blocked call. Must run
+// after test_syscall_trap (filters stack; the most recently
+// installed is evaluated first, so KILL wins over the earlier TRAP
+// filter for mount) and must be LAST: the filter is irreversible
+// in this process.
+static void test_guest_init_kill_filter() {
+    std::printf("== guest init (M2.4): survives SECCOMP_RET_KILL filter ==\n");
+    static const long blocked[] = {
+        SYS_mount, SYS_umount2, SYS_pivot_root, SYS_reboot,
+        SYS_swapon, SYS_swapoff, SYS_mknod, SYS_mknodat,
+        SYS_setns, SYS_unshare, SYS_sethostname, SYS_setdomainname,
+        SYS_chroot, SYS_init_module, SYS_finit_module, SYS_delete_module,
+        SYS_kexec_load, SYS_kexec_file_load, SYS_open_by_handle_at,
+        SYS_name_to_handle_at, SYS_perf_event_open, SYS_bpf, SYS_ptrace,
+        SYS_process_vm_readv, SYS_process_vm_writev, SYS_keyctl,
+        SYS_add_key, SYS_request_key, SYS_quotactl, SYS_acct,
+        SYS_vhangup, SYS_syslog, SYS_io_setup, SYS_io_destroy,
+        SYS_io_submit, SYS_io_cancel, SYS_io_getevents, SYS_userfaultfd,
+        SYS_seccomp, SYS_close_range,
+    };
+    std::vector<sock_filter> filter;
+    filter.push_back(BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
+                              (unsigned int)offsetof(struct seccomp_data, nr)));
+    for (long nr : blocked) {
+        filter.push_back(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (unsigned int)nr, 0, 1));
+        filter.push_back(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL));
+    }
+    filter.push_back(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
+    struct sock_fprog prog = {
+        .len = (unsigned short)filter.size(),
+        .filter = filter.data(),
+    };
+    CHECK(::prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog) == 0,
+          "prctl(PR_SET_SECCOMP, KILL blocked syscalls)");
+    LoadedProgram gprog = load_program("./guest_init",
+                                       {"/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu"});
+    CHECK(gprog.ok, "load_program(guest_init) ok under KILL filter (err=%s)",
+          gprog.error.c_str());
+    if (!gprog.ok) return;
+    int status = run_program_hooked(gprog, {"./guest_init", "--oneshot"}, {});
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 42,
+          "guest init --oneshot exited 42 under KILL filter (status=0x%x)",
+          (unsigned)status);
+    ::system("rm -rf /tmp/guestengine-guestinit-test");
+}
+
 static void test_syscall_trap() {
     std::printf("== syscall trap: SIGSYS emulation under seccomp TRAP filter ==\n");
     // Install a seccomp filter in THIS process that traps SYS_mount
@@ -521,8 +606,10 @@ int main() {
     test_interposition_shim();
     test_rootfs_redirect();
     test_timeout();
-    // LAST: installs a seccomp filter in this process (irreversible).
+    test_guest_init();
+    // LAST: these install seccomp filters in this process (irreversible).
     test_syscall_trap();
+    test_guest_init_kill_filter();
     std::printf("== %s (%d failure(s)) ==\n", g_failures == 0 ? "ALL PASS" : "FAILURES",
                 g_failures);
     return g_failures == 0 ? 0 : 1;
