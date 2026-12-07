@@ -20,8 +20,10 @@
 //   - It verifies the guest world from inside: property
 //     ro.build.version.release == "10" (via the hooked
 //     __system_property_get when present, else by parsing
-//     /system/build.prop through the redirect) and open("/dev/binder")
-//     returning the virtual fd.
+//     /system/build.prop through the redirect), open("/dev/binder")
+//     returning the virtual fd, and open("/proc/meminfo") returning
+//     the virtual filesystem's generated content (it must contain
+//     "MemTotal:" — the host's /proc must never be visible).
 //   - It writes the verdict to a result file (argv[1], a host path
 //     inside the app's files dir, which falls through the redirect
 //     to the real filesystem), then sleeps forever. The JNI timeout
@@ -50,10 +52,12 @@
 //   guest-init                      verify, sleep forever (no result file)
 //
 // Exit codes (oneshot; same numbers as the probe):
-//   42  all checks passed (property is 10, build.prop agrees, /dev/binder opens)
+//   42  all checks passed (property is 10, build.prop agrees, /dev/binder opens,
+//       /proc/meminfo is the virtual filesystem's)
 //   43  property is not 10 (or build.prop disagrees)
 //   44  /system/build.prop could not be read
 //   45  /dev/binder did not open (virtual binder broken)
+//   46  /proc/meminfo is not the virtual filesystem's content
 //
 // Build (phone): aarch64-linux-android29-clang -O2 -o guest-init
 //   guest_init.c   (dynamic PIE, like guest_probe.c — it must run
@@ -150,6 +154,7 @@ int main(int argc, char** argv) {
     int prop_ok = 0;   // hooked __system_property_get said 10
     int file_ok = 0;   // build.prop (via redirect) said 10
     int binder_ok = 0;
+    int vfs_ok = 0;    // /proc/meminfo came from the virtual filesystem
 
     // 1. Property via the hooked API when the guest libc provides it.
     if (&__system_property_get != NULL) {
@@ -169,6 +174,30 @@ int main(int argc, char** argv) {
         binder_ok = 1;
         close(bfd);
     }
+    // 4. /proc/meminfo must come from the virtual filesystem: the
+    // generated content contains "MemTotal:". (Without the hooks the
+    // host's /proc/meminfo would also contain it, so on the phone
+    // this check only proves the vfs together with the hook install;
+    // the unit tests prove the vfs content itself.)
+    {
+        static const char needle[] = "MemTotal:";
+        int mfd = open("/proc/meminfo", O_RDONLY);
+        if (mfd >= 0) {
+            char buf[512];
+            ssize_t n = read(mfd, buf, sizeof(buf) - 1);
+            if (n > 0) {
+                buf[n] = '\0';
+                size_t i;
+                for (i = 0; i + sizeof(needle) - 1 <= (size_t)n; ++i) {
+                    if (memcmp(buf + i, needle, sizeof(needle) - 1) == 0) {
+                        vfs_ok = 1;
+                        break;
+                    }
+                }
+            }
+            close(mfd);
+        }
+    }
 
     int code;
     if (!file_ok) {
@@ -181,15 +210,18 @@ int main(int argc, char** argv) {
         code = 43;  // hooked property disagrees with build.prop
     } else if (!binder_ok) {
         code = 45;
+    } else if (!vfs_ok) {
+        code = 46;
     } else {
         code = 42;
     }
 
     if (oneshot) {
-        if (code == 42) put("GUEST-INIT-OK release=10 binder=ok\n");
+        if (code == 42) put("GUEST-INIT-OK release=10 binder=ok vfs=ok\n");
         else if (code == 43) put("GUEST-INIT-FAIL release!=10\n");
         else if (code == 44) put("GUEST-INIT-FAIL build.prop unreadable\n");
-        else put("GUEST-INIT-FAIL /dev/binder did not open\n");
+        else if (code == 45) put("GUEST-INIT-FAIL /dev/binder did not open\n");
+        else put("GUEST-INIT-FAIL /proc/meminfo not virtual\n");
         _exit(code);
     }
 
@@ -201,10 +233,13 @@ int main(int argc, char** argv) {
                 put_result(fd, "prop=");
                 put_result(fd, (&__system_property_get != NULL) ? "api\n" : "file-only\n");
                 put_result(fd, "binder=ok\n");
+                put_result(fd, "vfs=ok\n");
             } else if (code == 43) {
                 put_result(fd, "release!=10\n");
             } else if (code == 44) {
                 put_result(fd, "build.prop unreadable\n");
+            } else if (code == 46) {
+                put_result(fd, "vfs failed\n");
             } else {
                 put_result(fd, "binder failed\n");
             }
