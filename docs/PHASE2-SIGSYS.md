@@ -264,3 +264,65 @@ OpenPhone run: install the artifact, Settings → "Test AOSP guest
 boot (Phase 2)", wait ~45 s, export the debug log. Read the probe
 line first — it now decides the branch (45 → exec-reset work,
 SIGSYS on probe → KILL pivot). Then M2.4 as before.
+
+## Branch verdict — KILL confirmed (phone test 2026-12-08 01:49 Tehran)
+
+The experiment returned, and the branch is decided: **KILL**.
+
+```
+[GUESTROOTFS] op=prepare result=EXTRACT version=m2.3-2 entries=135
+[GUESTENGINE] op=probe result=ERROR detail=ERR:RUN:killed by signal 31 [traps: installed;]
+[GUESTENGINE] op=testBoot result=DONE detail=... probe failed: ERR:RUN:killed by signal 31 [traps: installed;]
+```
+
+The trap handler WAS installed — the `[traps: installed;]` marker
+is in the result string — but it logged **zero** trapped calls, and
+the probe died on its `mount()` attempt ~0.25 s in. Under
+SECCOMP_RET_TRAP the handler would have logged `nr=40 (mount)` and
+returned fake success (exactly what the host test proves, 94/94).
+A handler that is installed yet never runs, on the very first
+blocked syscall, means the filter returns **SECCOMP_RET_KILL**:
+the kernel kills the thread before any signal is delivered, so no
+handler — in-process or otherwise — can ever run. The exec-reset
+question (cause 2) is now moot for this device: even first-stage
+init cannot survive its first mount, long before any exec.
+
+One nuance, recorded honestly: the AOSP r41 source on disk
+defaults to TRAP (`bionic/libc/seccomp/seccomp_policy.cpp:129`:
+`BPF_STMT(BPF_RET|BPF_K, SECCOMP_RET_TRAP)` as the fallback
+action). The KILL observed here is therefore a property of this
+Xiaomi Android 16 build's vendor policy (or an Android 16 change),
+not of AOSP's default. The pivot below does not depend on which:
+avoidance works under either action, while emulation only works
+under TRAP.
+
+## Design rule going forward (M2.4+)
+
+**The guest userspace must be built/adapted to the app seccomp
+allowlist; the user-space kernel emulates the rest via PLT/GOT
+hooks where possible and avoids the rest by construction.**
+
+Concretely:
+1. Anything the guest runs must never issue a syscall the app
+   filter kills. The blocked set is the emulation table in
+   `syscall_trap.cpp` (mount, mknod, setns, unshare, reboot,
+   pivot_root, chroot, keyctl, close_range, module/bpf/ptrace
+   calls, ...). Stock AOSP userspace violates this from its first
+   instruction stream (first-stage init mounts), so stock binaries
+   are replaced piece by piece with guest-mode builds that do not
+   need those calls — starting with init itself (M2.4,
+   `guestengine/native/guest_init.c`).
+2. The SIGSYS trap handler stays installed: it is harmless under
+   KILL (never fires) and still saves the guest on TRAP-filter
+   devices. It is a safety net, not the strategy.
+3. The user-space kernel (PLT/GOT hooks + virtual Binder/ashmem/
+   property store + rootfs redirect) supplies what the guest cannot
+   do itself: /dev/binder, /dev/ashmem, properties, guest-system
+   files. The guest must reach those through hooked libc calls,
+   never through raw syscalls the filter kills.
+4. The same KILL wall awaits zygote and system_server: they too
+   make privileged calls (setns/unshare for isolated processes,
+   mount namespaces, keyctl, ...). M2.4's job after init stays up
+   is to map their early syscall footprint the same way — probe
+   each service, replace or reroute what the filter kills — before
+   claiming boot-to-launcher.
