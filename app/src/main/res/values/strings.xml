@@ -77,4 +77,10 @@
     <string name="debug_log_export">Export / share debug log</string>
     <string name="debug_log_clear">Clear debug log</string>
     <string name="debug_log_cleared">Debug log cleared</string>
+    <string name="aosp_guest_boot_test">Test AOSP guest boot (Phase 2)</string>
+    <string name="aosp_guest_boot_test_summary">Runs the guest probe, then AOSP 10 init, as a test. Writes every step to the debug log. Does not start the normal guest.</string>
+    <string name="aosp_guest_boot_test_started">AOSP guest boot test started — see the debug log</string>
+    <string name="aosp_guest_boot_test_done">AOSP guest boot test finished: %1$s — check the debug log</string>
+    <string name="aosp_guest_boot_test_failed">AOSP guest boot test failed: %1$s</string>
+    <string name="aosp_guest_boot_test_unavailable">Guest engine library is not in this build</string>
 </resources>
