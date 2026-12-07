@@ -60,13 +60,27 @@ public class IStorageManagerProxy extends BinderInvocationStub {
                 int flags = (int) args[2];
                 StorageVolume[] volumeList = BlackBoxCore.getBStorageManager().getVolumeList(uid, packageName, flags, BActivityThread.getUserId());
                 if (volumeList == null) {
-                    return method.invoke(who, args);
+                    return invokeWithHostUserId(who, method, args);
                 }
                 return volumeList;
             } catch (Throwable t) {
-                return method.invoke(who, args);
+                return invokeWithHostUserId(who, method, args);
             }
         }
+    }
+
+    /**
+     * Island/work-profile fix: the first argument is the userId whose volumes
+     * are requested, and the guest passes its virtual user (0). The real
+     * service rejects a call that asks for another user's volumes
+     * (SecurityException, needs INTERACT_ACROSS_USERS), so rewrite it to the
+     * host user (see BlackBoxCore.toHostUserId). No-op in the primary profile.
+     */
+    private static Object invokeWithHostUserId(Object who, Method method, Object[] args) throws Throwable {
+        if (args != null && args.length > 0 && args[0] instanceof Integer) {
+            args[0] = BlackBoxCore.toHostUserId((Integer) args[0]);
+        }
+        return method.invoke(who, args);
     }
 
     @ProxyMethod("mkdirs")
