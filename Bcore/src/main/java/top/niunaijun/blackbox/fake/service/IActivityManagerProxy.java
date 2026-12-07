@@ -338,6 +338,30 @@ public class IActivityManagerProxy extends ClassInvocationStub {
         }
     }
 
+    /**
+     * Island/work-profile fix: the userId is the last parameter of
+     * getIntentSender / getIntentSenderWithFeature /
+     * getIntentSenderWithSourceToken and of bindService / bindServiceInstance /
+     * bindIsolatedService on Android 12+. The guest passes its virtual user
+     * (0), but the real service must see the host user (see
+     * BlackBoxCore.toHostUserId). Only rewrites when the last parameter really
+     * is an int, so older signatures (last parameter is a Bundle) are left
+     * alone. No-op in the primary profile.
+     */
+    private static void rewriteForwardedUserId(Method method, Object[] args) {
+        if (args == null || args.length == 0 || method == null) {
+            return;
+        }
+        Class<?>[] params = method.getParameterTypes();
+        if (params.length == 0 || params[params.length - 1] != int.class) {
+            return;
+        }
+        Object last = args[args.length - 1];
+        if (last instanceof Integer) {
+            args[args.length - 1] = BlackBoxCore.toHostUserId((Integer) last);
+        }
+    }
+
     public static Object BindServiceCommon(Object who, Method method, Object[] args,int callingPackageIndex) throws Throwable {
         try {
             Intent intent = (Intent) args[2];
@@ -387,9 +411,11 @@ public class IActivityManagerProxy extends ClassInvocationStub {
 
                 if (proxyIntent != null) {
                     args[2] = proxyIntent;
+                    rewriteForwardedUserId(method, args);
                     return method.invoke(who, args);
                 }
             }
+            rewriteForwardedUserId(method, args);
             return method.invoke(who, args);
         } catch (Exception e) {
             Slog.e(TAG, "BindServiceCommon: Unexpected error", e);
@@ -514,6 +540,7 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                         break;
                 }
             }
+            rewriteForwardedUserId(method, args);
             IInterface invoke = (IInterface) method.invoke(who, args);
             if (invoke != null) {
                 String[] packagesForUid = BPackageManager.get().getPackagesForUid(BActivityThread.getCallingBUid());
