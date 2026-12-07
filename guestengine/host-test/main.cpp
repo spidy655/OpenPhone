@@ -24,8 +24,14 @@
 //     PIE) through run_program_hooked(); ld.so relocates it, the shim
 //     installs GOT hooks for every mapped image, and the guest's own
 //     open/ioctl/mmap/property calls see the virtual devices.
+//  7. Rootfs redirect (M2.3): a manager pointed at a fake rootfs
+//     serves /system/build.prop and /init.rc from it, leaves host
+//     paths and missing guest files alone.
+//  8. Run timeout (M2.3): a non-exiting guest run with a 2s timeout
+//     returns -2 after killing the guest process group.
 // Exit code 0 = all PASS, 1 = any FAIL.
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -33,6 +39,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "../native/binder.h"
@@ -357,6 +364,86 @@ static void test_interposition_shim() {
           "shim guest exited 42 (status=0x%x)", (unsigned)status);
 }
 
+static void write_test_file(const std::string& path, const std::string& content) {
+    FILE* f = std::fopen(path.c_str(), "w");
+    if (f) {
+        std::fwrite(content.data(), 1, content.size(), f);
+        std::fclose(f);
+    }
+}
+
+static std::string read_fd_to_string(int fd) {
+    std::string out;
+    char buf[256];
+    ssize_t n;
+    while ((n = ::read(fd, buf, sizeof(buf))) > 0) out.append(buf, (size_t)n);
+    return out;
+}
+
+static void test_rootfs_redirect() {
+    std::printf("== interposition: rootfs path redirect (M2.3) ==\n");
+    const std::string base = "/tmp/guestengine-rootfs-test";
+    ::system("rm -rf /tmp/guestengine-rootfs-test");
+    ::mkdir("/tmp/guestengine-rootfs-test", 0755);
+    ::mkdir("/tmp/guestengine-rootfs-test/system", 0755);
+    ::mkdir("/tmp/guestengine-rootfs-test/system/lib64", 0755);
+    write_test_file(base + "/system/build.prop", "ro.build.version.release=10\n");
+    write_test_file(base + "/init.rc", "# fake guest init.rc\n");
+    write_test_file(base + "/system/lib64/libbase.so", "fake-libbase\n");
+
+    VirtualDeviceManager mgr;
+    int fd = -1;
+    CHECK(!mgr.open_virtual("/system/build.prop", O_RDONLY, 0, &fd),
+          "no redirect before set_rootfs_prefix");
+    mgr.set_rootfs_prefix(base);
+    CHECK(mgr.rootfs_prefix() == base, "rootfs_prefix() returns the set prefix");
+
+    fd = -1;
+    CHECK(mgr.open_virtual("/system/build.prop", O_RDONLY, 0, &fd) && fd >= 0,
+          "open /system/build.prop -> redirected fd %d", fd);
+    if (fd >= 0) {
+        CHECK(read_fd_to_string(fd) == "ro.build.version.release=10\n",
+              "redirected build.prop content is the rootfs one");
+        ::close(fd);
+    }
+    fd = -1;
+    CHECK(mgr.open_virtual("/init.rc", O_RDONLY, 0, &fd) && fd >= 0,
+          "open /init.rc -> redirected fd %d", fd);
+    if (fd >= 0) ::close(fd);
+    fd = -1;
+    CHECK(mgr.open_virtual("/system/lib64/libbase.so", O_RDONLY, 0, &fd) && fd >= 0,
+          "open /system/lib64/libbase.so -> redirected fd %d", fd);
+    if (fd >= 0) ::close(fd);
+    fd = -1;
+    CHECK(mgr.openat_virtual(AT_FDCWD, "/system/build.prop", O_RDONLY, 0, &fd) && fd >= 0,
+          "openat /system/build.prop -> redirected fd %d", fd);
+    if (fd >= 0) ::close(fd);
+    // Not redirectable: host paths, missing guest files, relative paths.
+    fd = -1;
+    CHECK(!mgr.open_virtual("/etc/hostname", O_RDONLY, 0, &fd),
+          "open /etc/hostname -> not redirected");
+    fd = -1;
+    CHECK(!mgr.open_virtual("/system/no-such-file.so", O_RDONLY, 0, &fd),
+          "open missing guest file -> not redirected (falls through)");
+    fd = -1;
+    CHECK(!mgr.open_virtual("/proc/self/maps", O_RDONLY, 0, &fd),
+          "open /proc/self/maps -> not redirected");
+    fd = -1;
+    CHECK(!mgr.open_virtual("system/build.prop", O_RDONLY, 0, &fd),
+          "relative guest path -> not redirected");
+    ::system("rm -rf /tmp/guestengine-rootfs-test");
+}
+
+static void test_timeout() {
+    std::printf("== loader: run timeout kills a non-exiting guest ==\n");
+    LoadedProgram prog = load_program("./test_guest_sleep", {});
+    CHECK(prog.ok, "load_program(test_guest_sleep) ok (err=%s)", prog.error.c_str());
+    if (!prog.ok) return;
+    CHECK(!prog.interp.ok, "no interpreter for static-PIE sleep guest");
+    int status = run_program(prog, {"./test_guest_sleep"}, {}, 2);
+    CHECK(status == -2, "run_program with 2s timeout returns -2 (got %d)", status);
+}
+
 int main() {
     set_log_fn([](int level, const char* msg) {
         std::fprintf(stderr, "[test log %d] %s\n", level, msg);
@@ -368,6 +455,8 @@ int main() {
     test_binder_router_channel();
     test_interposition_load_library();
     test_interposition_shim();
+    test_rootfs_redirect();
+    test_timeout();
     std::printf("== %s (%d failure(s)) ==\n", g_failures == 0 ? "ALL PASS" : "FAILURES",
                 g_failures);
     return g_failures == 0 ? 0 : 1;
