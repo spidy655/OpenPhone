@@ -6,17 +6,25 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <ucontext.h>
 #include <unistd.h>
 
+#ifdef __x86_64__
+#include <asm/prctl.h>
+#endif
+
 #include <cerrno>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <dlfcn.h>
 #include <algorithm>
+#include <set>
 
 namespace openphone::guest {
 namespace {
@@ -363,7 +371,21 @@ LoadedImage load_library(const std::string& path,
     if (!map_image(path, img, lib_search_paths, true)) return img;
     for (const std::string& need : img.needed) {
         std::string lib = find_lib(need, lib_search_paths);
-        if (lib.empty()) { img.error = "missing DT_NEEDED: " + need; img.ok = false; return img; }
+        if (lib.empty()) {
+            // Host fallback: the dependency may already be loaded in
+            // this process (e.g. libc.so.6 for host-test libraries).
+            // dlopen() it so its symbols are visible to the dlsym
+            // fallback in apply_relocations; if that fails too, the
+            // dependency is genuinely missing. (A real guest image
+            // always finds its DT_NEEDED in the rootfs, so this never
+            // triggers there.)
+            void* handle = ::dlopen(need.c_str(), RTLD_NOW | RTLD_GLOBAL);
+            if (handle) {
+                log_msg(LOG_DEBUG, "load_library: %s satisfied by host dlopen", need.c_str());
+                continue;
+            }
+            img.error = "missing DT_NEEDED: " + need; img.ok = false; return img;
+        }
         LoadedImage dep = load_library(lib, lib_search_paths);
         if (!dep.ok) { img.error = "dep failed: " + dep.error; img.ok = false; return img; }
     }
@@ -414,6 +436,16 @@ bool apply_relocations(const LoadedImage& img) {
                         // ELF semantics: __cxa_finalize, _ITM_*, etc.).
                         if (ELF64_ST_BIND(s.st_info) == STB_WEAK) {
                             sym_addr = 0;
+                        } else if (void* host_sym = ::dlsym(RTLD_DEFAULT, name)) {
+                            // Host fallback: the symbol is not defined
+                            // by any loaded guest image, so resolve it
+                            // from the host process (host libc). This
+                            // is what lets host-test libraries call
+                            // open/ioctl/mmap; a real guest image
+                            // always provides these from its own libc,
+                            // so the fallback never triggers there.
+                            sym_addr = (uintptr_t)host_sym;
+                            log_msg(LOG_DEBUG, "resolved %s from host (dlsym fallback)", name);
                         } else {
                             log_msg(LOG_ERROR, "unresolved symbol %s in %s", name, img.path.c_str());
                             return false;
@@ -496,10 +528,96 @@ struct StackBuilder {
 
 }  // namespace
 
+// ---- Thread pointer (TLS base) save/restore --------------------------
+// The guest linker switches the thread pointer to the guest's TLS
+// before jumping to the entry point (x86-64 %fs via arch_prctl,
+// aarch64 TPIDR_EL0). Host-libc code running in the child — the shim
+// installer, the hook functions — reads TLS state (malloc tcache,
+// locale, errno) through the thread pointer, so it must run with the
+// HOST thread pointer and hand the guest's back before the guest
+// starts. Without this the installer crashes in malloc/sscanf on
+// garbage TLS (seen 2026-12-07: free() following a bogus tcache
+// next pointer, sscanf reading address 0).
+uintptr_t g_host_tp = 0;  // host thread pointer, saved before fork
+
+uintptr_t read_thread_pointer() {
+#if defined(__x86_64__)
+    uintptr_t tp = 0;
+    ::syscall(SYS_arch_prctl, ARCH_GET_FS, &tp);
+    return tp;
+#elif defined(__aarch64__)
+    uintptr_t tp = 0;
+    __asm__ volatile("mrs %0, tpidr_el0" : "=r"(tp));
+    return tp;
+#else
+    return 0;
+#endif
+}
+
+void write_thread_pointer(uintptr_t tp) {
+#if defined(__x86_64__)
+    ::syscall(SYS_arch_prctl, ARCH_SET_FS, tp);
+#elif defined(__aarch64__)
+    __asm__ volatile("msr tpidr_el0, %0" : : "r"(tp));
+#else
+    (void)tp;
+#endif
+}
+
+uintptr_t host_thread_pointer_saved() { return g_host_tp; }
+
+// (path, base) of every file-backed mapping present in this process.
+// Captured before the hooked fork so the child can tell the host's
+// mappings apart from the guest linker's.
+std::set<std::pair<std::string, uintptr_t>> g_parent_mappings;
+
+void capture_parent_mappings() {
+    int fd = ::open("/proc/self/maps", O_RDONLY);
+    if (fd < 0) return;
+    char buf[8192];
+    std::string text;
+    ssize_t n;
+    while ((n = ::read(fd, buf, sizeof(buf))) > 0) text.append(buf, (size_t)n);
+    ::close(fd);
+    size_t pos = 0;
+    while (pos < text.size()) {
+        size_t eol = text.find('\n', pos);
+        if (eol == std::string::npos) eol = text.size();
+        std::string line = text.substr(pos, eol - pos);
+        pos = eol + 1;
+        uintptr_t start = 0, end = 0, offset = 0;
+        char perms[8] = "";
+        char dev[16] = "";
+        unsigned long inode = 0;
+        int path_off = 0;
+        if (std::sscanf(line.c_str(), "%lx-%lx %7s %lx %15s %lu %n", &start, &end, perms,
+                         &offset, dev, &inode, &path_off) < 6) {
+            continue;
+        }
+        if (path_off <= 0 || (size_t)path_off >= line.size()) continue;
+        std::string path = line.substr((size_t)path_off);
+        size_t first = path.find_first_not_of(" \t");
+        if (first == std::string::npos) continue;
+        path = path.substr(first);
+        if (path.empty() || path[0] == '[') continue;
+        if (offset != 0) continue;
+        g_parent_mappings.emplace(path, start);
+    }
+}
+
+bool mapping_present_before_fork(const std::string& path, uintptr_t base) {
+    return g_parent_mappings.find(std::make_pair(path, base)) != g_parent_mappings.end();
+}
+
 // SIGSEGV/SIGBUS handler installed in the guest child before the
 // jump: a crashing guest reports its fault address + instruction
 // pointer instead of dying silently (the parent only sees the signal).
 static void guest_fault_handler(int sig, siginfo_t* info, void* uctx) {
+    // If the fault happened after the guest linker switched the
+    // thread pointer to the guest TLS, host-libc calls below would
+    // read garbage TLS. Switch back to the host TP first (no-op
+    // when unset, e.g. the plain run_program path).
+    if (g_host_tp != 0) write_thread_pointer(g_host_tp);
     char buf[1024];
     uintptr_t rip = 0, rsp = 0;
 #if defined(__x86_64__)
@@ -553,32 +671,17 @@ static void guest_fault_handler(int sig, siginfo_t* info, void* uctx) {
     ::_exit(128 + sig);
 }
 
-int run_program(const LoadedProgram& prog,
-                const std::vector<std::string>& argv,
-                const std::vector<std::string>& envp) {
-    if (!prog.ok) { log_msg(LOG_ERROR, "run_program: program not loaded"); return -1; }
-    pid_t pid = ::fork();
-    if (pid < 0) { log_msg(LOG_ERROR, "fork failed: %s", std::strerror(errno)); return -1; }
-    if (pid > 0) {
-        int status = 0;
-        while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
-        }
-        return status;
-    }
-    // ---- child: build the initial stack and jump to the entry point ----
-    {
-        struct sigaction sa {};
-        sa.sa_sigaction = guest_fault_handler;
-        sa.sa_flags = SA_SIGINFO;
-        ::sigemptyset(&sa.sa_mask);
-        ::sigaction(SIGSEGV, &sa, nullptr);
-        ::sigaction(SIGBUS, &sa, nullptr);
-        ::sigaction(SIGILL, &sa, nullptr);
-    }
+// Build the guest's initial stack (argc/argv/envp/auxv + AT_RANDOM) in
+// a fresh 8 MB mapping. Returns the initial stack pointer, or 0 when
+// the stack mapping fails. Shared by run_program and
+// run_program_hooked so both jump paths see the identical stack.
+static uintptr_t build_initial_stack(const LoadedProgram& prog,
+                                     const std::vector<std::string>& argv,
+                                     const std::vector<std::string>& envp) {
     const size_t kStackSize = 8 * 1024 * 1024;
     void* stack_mem = ::mmap(nullptr, kStackSize, PROT_READ | PROT_WRITE,
                              MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
-    if (stack_mem == MAP_FAILED) ::_exit(127);
+    if (stack_mem == MAP_FAILED) return 0;
     StackBuilder sb;
     sb.base = static_cast<uint8_t*>(stack_mem);
     sb.size = kStackSize;
@@ -654,8 +757,6 @@ int run_program(const LoadedProgram& prog,
     for (auto it = argv_ptrs.rbegin(); it != argv_ptrs.rend(); ++it) sb.push_u64(*it);
     sb.push_u64((uint64_t)argv_ptrs.size());  // argc
 
-    log_msg(LOG_INFO, "guest entry=0x%lx (interp=%s) argc=%zu",
-            (unsigned long)entry, prog.interp.ok ? "yes" : "no", argv_ptrs.size());
     if (::getenv("GUEST_LOADER_DEBUG")) {
         // Pre-jump diagnostic: verify the initial stack the entry point
         // will see (argc / argv[0] / auxv), and the bytes at entry.
@@ -704,9 +805,237 @@ int run_program(const LoadedProgram& prog,
                      ep[0], ep[1], ep[2], ep[3], ep[4], ep[5], ep[6], ep[7]);
         std::fflush(stderr);
     }
-    guest_jump_to_entry(reinterpret_cast<void*>(sb.sp),
+    return sb.sp;
+}
+
+static void install_guest_fault_handler() {
+    // GUEST_NO_FAULT_HANDLER=1 leaves the default handlers in place so
+    // a debugger / sanitizer can report the crash itself.
+    if (::getenv("GUEST_NO_FAULT_HANDLER")) return;
+    struct sigaction sa {};
+    sa.sa_sigaction = guest_fault_handler;
+    sa.sa_flags = SA_SIGINFO;
+    ::sigemptyset(&sa.sa_mask);
+    ::sigaction(SIGSEGV, &sa, nullptr);
+    ::sigaction(SIGBUS, &sa, nullptr);
+    ::sigaction(SIGILL, &sa, nullptr);
+}
+
+static int wait_guest_child(pid_t pid) {
+    int status = 0;
+    while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+    }
+    return status;
+}
+
+int run_program(const LoadedProgram& prog,
+                const std::vector<std::string>& argv,
+                const std::vector<std::string>& envp) {
+    if (!prog.ok) { log_msg(LOG_ERROR, "run_program: program not loaded"); return -1; }
+    pid_t pid = ::fork();
+    if (pid < 0) { log_msg(LOG_ERROR, "fork failed: %s", std::strerror(errno)); return -1; }
+    if (pid > 0) return wait_guest_child(pid);
+    // ---- child: build the initial stack and jump to the entry point ----
+    install_guest_fault_handler();
+    uintptr_t sp = build_initial_stack(prog, argv, envp);
+    if (!sp) ::_exit(127);
+    const uintptr_t entry = prog.interp.ok ? prog.interp.entry : prog.exec.entry;
+    log_msg(LOG_INFO, "guest entry=0x%lx (interp=%s) argc=%zu",
+            (unsigned long)entry, prog.interp.ok ? "yes" : "no", argv.size());
+    guest_jump_to_entry(reinterpret_cast<void*>(sp),
                         reinterpret_cast<void*>(entry));
     ::_exit(127);  // unreachable
+}
+
+// Assembly entry shim (trampoline.S): entered by a jump from a
+// patched guest _start; calls guest_entry_shim_install() and jumps to
+// the address it returns.
+extern "C" void guest_entry_shim(void);
+
+// Provided by virt_devices.cpp when the interposition layer is linked
+// in; weak so the standalone guest runner (no interposition) still
+// links without it.
+__attribute__((weak)) bool install_interposition_hooks_for_process();
+
+// State for the entry-point shim, set by install_entry_shim() before
+// the fork and inherited by the child.
+struct EntryShimState {
+    uintptr_t entry = 0;         // original executable entry point
+    uint8_t orig_bytes[16] = {}; // original _start bytes
+    size_t len = 0;              // bytes patched (5/14 on x86-64, 16 on aarch64)
+};
+static EntryShimState g_entry_shim;
+
+// Interposition shim installer, called from the asm shim in the child
+// after the guest linker has relocated everything and jumped to the
+// (patched) executable entry. Restores the original _start bytes,
+// installs GOT hooks for every image mapped in the child, and returns
+// the original entry point for the asm shim to jump to.
+//
+// NOTE: library constructors run inside the linker, before this
+// point. A constructor that opens a virtual device (e.g. bionic
+// libc's own property-area open during __libc_init) still hits the
+// host. The critical path — guest init's own opens in main, and every
+// later call through a patched PLT — is hooked.
+extern "C" uintptr_t guest_entry_shim_install(void) {
+    // The guest linker has switched the thread pointer to the guest
+    // TLS by now. Run the whole install with the HOST thread pointer
+    // (host libc's malloc/locale/errno live there) and hand the
+    // guest's back before the guest starts.
+    const uintptr_t guest_tp = read_thread_pointer();
+    if (g_host_tp != 0) write_thread_pointer(g_host_tp);
+    const bool trace = ::getenv("GUEST_VIRT_TRACE") != nullptr;
+    if (trace) {
+        std::fprintf(stderr, "[virt-trace] shim installer: entry=0x%lx len=%zu guest_tp=0x%lx host_tp=0x%lx\n",
+                     (unsigned long)g_entry_shim.entry, g_entry_shim.len,
+                     (unsigned long)guest_tp, (unsigned long)g_host_tp);
+    }
+    if (g_entry_shim.entry != 0 && g_entry_shim.len != 0) {
+        const size_t page_size = (size_t)::sysconf(_SC_PAGESIZE);
+        uintptr_t page = g_entry_shim.entry & ~(page_size - 1);
+        if (::mprotect(reinterpret_cast<void*>(page), page_size,
+                       PROT_READ | PROT_WRITE) == 0) {
+            std::memcpy(reinterpret_cast<void*>(g_entry_shim.entry),
+                        g_entry_shim.orig_bytes, g_entry_shim.len);
+            ::mprotect(reinterpret_cast<void*>(page), page_size,
+                       PROT_READ | PROT_EXEC);
+        } else {
+            log_msg(LOG_ERROR, "guest shim: cannot restore entry bytes (%s)",
+                    std::strerror(errno));
+        }
+    }
+    if (&install_interposition_hooks_for_process != nullptr) {
+        if (trace) std::fprintf(stderr, "[virt-trace] shim installer: installing hooks\n");
+        install_interposition_hooks_for_process();
+        if (trace) std::fprintf(stderr, "[virt-trace] shim installer: hooks installed\n");
+    } else {
+        log_msg(LOG_ERROR, "guest shim: interposition layer not linked in; running unhooked");
+    }
+    if (g_host_tp != 0) write_thread_pointer(guest_tp);
+    return g_entry_shim.entry;
+}
+
+// Overwrite the executable entry point's first bytes with a jump to
+// the entry shim (guest_entry_shim in trampoline.S), saving the
+// original bytes in g_entry_shim for the child to restore. Called in
+// the parent before forking; the child inherits the patched bytes and
+// the guest linker jumps to the shim after relocating everything.
+//
+// Why patch the entry instead of calling the linker init function:
+// neither linker's init function is callable by name — glibc's
+// _dl_start is not in ld.so's dynamic (or any) symbol table, and
+// bionic's __linker_init is not exported by linker64's version
+// script (aosp/bionic/linker/linker.generic.map). The entry patch
+// works for any linker: the linker always jumps to e_entry when it
+// is done, whatever code lives there.
+//
+// Idempotent for one program: a second call for the same entry finds
+// the patch already in place and keeps the saved original bytes.
+static bool install_entry_shim(const LoadedProgram& prog) {
+    const uintptr_t entry = prog.exec.entry;
+    if (entry == 0) {
+        log_msg(LOG_ERROR, "entry shim: program has no entry point");
+        return false;
+    }
+    if (g_entry_shim.entry == entry && g_entry_shim.len != 0) return true;  // already patched
+    const uintptr_t shim = reinterpret_cast<uintptr_t>(&guest_entry_shim);
+    uint8_t patch[16];
+    size_t len = 0;
+#if defined(__x86_64__)
+    // 5-byte relative jump when the shim is within +-2 GiB, else a
+    // 14-byte absolute indirect jump (ff 25 00000000 + 8-byte address).
+    int64_t rel = (int64_t)shim - (int64_t)(entry + 5);
+    if (rel >= INT32_MIN && rel <= INT32_MAX) {
+        len = 5;
+        patch[0] = 0xe9;
+        int32_t r32 = (int32_t)rel;
+        std::memcpy(patch + 1, &r32, 4);
+    } else {
+        len = 14;
+        patch[0] = 0xff;
+        patch[1] = 0x25;
+        std::memset(patch + 2, 0, 4);
+        std::memcpy(patch + 6, &shim, 8);
+    }
+#elif defined(__aarch64__)
+    // ldr x16, [pc, #8]; br x16; .quad shim  (16 bytes, absolute).
+    len = 16;
+    patch[0] = 0x50;
+    patch[1] = 0x00;
+    patch[2] = 0x00;
+    patch[3] = 0x58;  // ldr x16, [pc, #8]
+    patch[4] = 0x00;
+    patch[5] = 0x02;
+    patch[6] = 0x1f;
+    patch[7] = 0xd6;  // br x16
+    std::memcpy(patch + 8, &shim, 8);
+#else
+    (void)shim;
+    log_msg(LOG_ERROR, "entry shim: unsupported architecture");
+    return false;
+#endif
+    const size_t page_size = (size_t)::sysconf(_SC_PAGESIZE);
+    uintptr_t page = entry & ~(page_size - 1);
+    if (::mprotect(reinterpret_cast<void*>(page), page_size,
+                   PROT_READ | PROT_WRITE) != 0) {
+        log_msg(LOG_ERROR, "entry shim: cannot make entry page writable (%s)",
+                std::strerror(errno));
+        return false;
+    }
+    std::memcpy(g_entry_shim.orig_bytes, reinterpret_cast<void*>(entry), len);
+    std::memcpy(reinterpret_cast<void*>(entry), patch, len);
+    g_entry_shim.entry = entry;
+    g_entry_shim.len = len;
+    if (::mprotect(reinterpret_cast<void*>(page), page_size,
+                   PROT_READ | PROT_EXEC) != 0) {
+        log_msg(LOG_ERROR, "entry shim: cannot restore entry page prot (%s)",
+                std::strerror(errno));
+        return false;
+    }
+    log_msg(LOG_INFO, "entry shim: patched %zu bytes at 0x%lx -> shim 0x%lx", len,
+            (unsigned long)entry, (unsigned long)shim);
+    return true;
+}
+
+int run_program_hooked(const LoadedProgram& prog,
+                       const std::vector<std::string>& argv,
+                       const std::vector<std::string>& envp) {
+    if (!prog.ok) { log_msg(LOG_ERROR, "run_program_hooked: program not loaded"); return -1; }
+    if (!prog.interp.ok) {
+        // No interpreter (static PIE): no linker to relocate anything
+        // and no dynamic relocations to hook.
+        return run_program(prog, argv, envp);
+    }
+    if (!install_entry_shim(prog)) {
+        log_msg(LOG_ERROR, "run_program_hooked: entry shim failed; running unhooked");
+        return run_program(prog, argv, envp);
+    }
+    // Save the host thread pointer now: the guest linker will switch
+    // it to the guest TLS in the child, and the shim installer needs
+    // the host value back to run host-libc code safely. Also record
+    // the mappings present before the fork so the child's hook scan
+    // can tell the host's libraries apart from the guest's.
+    g_host_tp = read_thread_pointer();
+    capture_parent_mappings();
+    pid_t pid = ::fork();
+    if (pid < 0) { log_msg(LOG_ERROR, "fork failed: %s", std::strerror(errno)); return -1; }
+    if (pid > 0) return wait_guest_child(pid);
+    // ---- child: same jump as run_program; the linker relocates and
+    // then jumps to the patched entry, which lands in the shim. ----
+    install_guest_fault_handler();
+    uintptr_t sp = build_initial_stack(prog, argv, envp);
+    if (!sp) ::_exit(127);
+    log_msg(LOG_INFO, "guest shim entry=0x%lx (interp %s) argc=%zu",
+            (unsigned long)prog.interp.entry, prog.interp.path.c_str(), argv.size());
+    guest_jump_to_entry(reinterpret_cast<void*>(sp),
+                        reinterpret_cast<void*>(prog.interp.entry));
+    ::_exit(127);  // unreachable
+}
+
+std::vector<const LoadedImage*> registered_images() {
+    std::vector<const LoadedImage*> out;
+    for (LoadedImage* img : g_images) out.push_back(img);
+    return out;
 }
 
 }  // namespace openphone::guest
