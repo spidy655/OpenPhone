@@ -28,3 +28,10 @@ file /tmp/libguestengine-arm64.so || true
 "$CLANG" --sysroot="$SYSROOT" -std=c++17 -Wall -Wextra -c \
   native/syscall_trap.cpp -o /tmp/syscall_trap-arm64.o
 echo "arm64 core objects built OK"
+# M2.4: the guest-side binaries must also compile for the target —
+# the probe (dynamic PIE, guest libc) and the custom guest-mode init.
+CLANG_C="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
+"$CLANG_C" --sysroot="$SYSROOT" -O2 -o /tmp/guestprobe-arm64 native/guest_probe.c
+"$CLANG_C" --sysroot="$SYSROOT" -O2 -o /tmp/guest-init-arm64 native/guest_init.c
+echo "arm64 guest probe + guest init built OK"
+file /tmp/guestprobe-arm64 /tmp/guest-init-arm64 || true
