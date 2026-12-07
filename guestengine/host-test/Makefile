@@ -35,8 +35,8 @@ libtest_prop.so: test_prop.c
 test_guest_interpose: test_guest_interpose.c test_binder_common.h libtest_prop.so
 	$(CC) -pie -fPIE -O1 -o $@ $< -L. -ltest_prop -Wl,-rpath,'$$ORIGIN'
 
-host_test: main.cpp $(NATIVE)/elf_loader.cpp $(NATIVE)/binder.cpp $(NATIVE)/virt_devices.cpp $(NATIVE)/syscall_trap.cpp $(NATIVE)/trampoline.S
-	$(CXX) $(CXXFLAGS) -o $@ main.cpp $(NATIVE)/elf_loader.cpp $(NATIVE)/binder.cpp $(NATIVE)/virt_devices.cpp $(NATIVE)/syscall_trap.cpp $(NATIVE)/trampoline.S -pthread -ldl
+host_test: main.cpp $(NATIVE)/elf_loader.cpp $(NATIVE)/binder.cpp $(NATIVE)/virt_devices.cpp $(NATIVE)/vfs.cpp $(NATIVE)/syscall_trap.cpp $(NATIVE)/trampoline.S
+	$(CXX) $(CXXFLAGS) -o $@ main.cpp $(NATIVE)/elf_loader.cpp $(NATIVE)/binder.cpp $(NATIVE)/virt_devices.cpp $(NATIVE)/vfs.cpp $(NATIVE)/syscall_trap.cpp $(NATIVE)/trampoline.S -pthread -ldl
 
 guest_runner: run_guest.cpp $(NATIVE)/elf_loader.cpp $(NATIVE)/trampoline.S
 	$(CXX) $(CXXFLAGS) -o $@ run_guest.cpp $(NATIVE)/elf_loader.cpp $(NATIVE)/trampoline.S -pthread
