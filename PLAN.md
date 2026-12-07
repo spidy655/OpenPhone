@@ -457,7 +457,10 @@ Host phone (Android 16, kernel shared, no root, no flashing)
 - Storage هر نمونه: system اشتراکی ~1.1GB + data جدا (شروع 512MB).
 - M2.1 طراحی (این بخش + spec بوت) — معیار: سند کامل و tag تاییدشده. [x]
 - M2.2 boot-to-shell — معیار: guest init بالا می‌آید، `adb shell`
-  داخلی `getprop ro.build.version.release` = 10 می‌دهد. [ ]
+  داخلی `getprop ro.build.version.release` = 10 می‌دهد. [~] نیمه‌کاره:
+  لودر ELF + Binder stub روی هاست اثبات شد (جزئیات در
+  `docs/PHASE2-M2.2.md`) ولی guest init هنوز بوت نمی‌شود؛ ایمیج
+  سیستم AOSP 10 هنوز تهیه نشده و syscall interposition هنوز نیست.
 - M2.3 boot-to-launcher — معیار: system_server + Launcher3 روی
   Surface میزبان دیده می‌شود. [ ]
 - M2.4 guest app launch — معیار: یک APK سبک داخل مهمان نصب و اجرا
@@ -473,4 +476,15 @@ Host phone (Android 16, kernel shared, no root, no flashing)
   فقط لاگ می‌کند؛ هیچ guestای بوت نمی‌شود.
 - `docs/PHASE2-BOOT-SPEC.md`: spec ترتیب بوت (init → zygote →
   system_server → launcher) و نقاط اتصال به UserKernelApi.
-- هنوز اثبات‌نشده: هیچ‌کدام از M2.2 به بعد؛ حتی لودر ELF هم نوشته نشده.
+- M2.2 (۲۰۲۶-۱۲-۰۷): لودر ELF clean-room + Binder stub نوشته و روی
+  هاست اثبات شد — `guestengine/` (لودر، trampoline، Binder، JNI،
+  host-test با ۲۵ چک که همه پاس می‌شوند، cross-check برای arm64
+  API 29) + `GuestEngineNative.kt` (wrapper با loadLibrary محافظت‌شده؛
+  بیلد Gradle دست نخورده) + ورک‌فلوی جدا `guestengine.yml`. باگ سخت
+  پیدا و رفع شد: zero-fill بخش BSS فقط تا انتهای memsz بود و بایت‌های
+  فایل در tail صفحه می‌ماند و `l_info[DT_HASH]` خراب می‌شد؛ حالا تا
+  انتهای محدوده‌ی mapشده صفر می‌شود (جزئیات کامل در
+  `docs/PHASE2-M2.2.md`). هنوز اثبات‌نشده: guest init بوت نمی‌شود؛
+  ایمیج AOSP 10 تهیه نشده (دانلود prebuilt رسمی 404 می‌دهد؛ باید از
+  سورس ساخته شود) و syscall interposition برای `/dev/binder` و
+  `/dev/ashmem` و `/dev/__properties__` هنوز نیست — قدم بعدی همین‌هاست.
