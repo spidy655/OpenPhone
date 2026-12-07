@@ -185,3 +185,82 @@ listing the emulated calls (expect `mount(40)` first, then
 `mknod` and friends). Then M2.4 (writable guest `/data` overlay
 + `execve` path handling so init's services resolve to rootfs
 binaries, then zygote).
+
+## 2026-12-08 phone retest — the handler did NOT save init (correction)
+
+The 01:32 Tehran test on 2026-12-08 **was run on the new build**
+(Build run 47924616823, with the trap handler). The "old build"
+hypothesis is wrong. Evidence: probe PASS (OK:42), init killed by
+signal 31 ~0.5 s later, and — decisively — **no `[traps: ...]`
+suffix at all** in the result string. The handler never logged a
+single trapped call, although the host suite passes 94/94
+(including a real SECCOMP_RET_TRAP filter test on x86-64).
+
+What this rules out:
+- The wiring in code is correct on inspection: both run paths
+  (`run_program`, `run_program_hooked`) call
+  `install_guest_fault_handler()` in the child before jumping to
+  the guest entry, and the JNI layer appends the trap summary on
+  every result path including WIFSIGNALED. The probe and init go
+  through the same `nativeBootGuest` → `run_program_hooked` path.
+- So the failure is on the phone, in one of two places: the
+  handler never fires (filter kills instead of trapping), or the
+  handler fires but its log never reaches the result.
+
+Two candidate causes, in order of likelihood:
+
+### 1. SECCOMP_RET_KILL(_PROCESS) on this device (most likely)
+
+Android's app seccomp filter returns TRAP on AOSP 13/14 (VSCodroid
+#378: "Android refuses with SECCOMP_RET_TRAP rather than a kill",
+catchable SIGSYS), and the Bun precedent is the same. But the
+filter is device/vendor policy: if this Xiaomi Android 16 build
+returns KILL for `mount`, the process dies immediately with
+SIGSYS as its exit status and **no handler can ever run** — which
+is exactly the observed symptom (instant death, zero trap log).
+Precedence rules also mean no later filter of ours can downgrade
+a KILL to TRAP. If this is the cause, no in-process handler can
+fix it: the fix must avoid the syscall entirely (a custom-built
+init from AOSP source with first-stage mounts stubbed, or
+qemu-user syscall translation — both large; see below).
+
+### 2. Handler installed but the fault is past first-stage mounts
+
+Confirmed from AOSP docs (source.android.com ramdisk-partitions;
+init `main()` dispatches `selinux_setup` then `second_stage`):
+first-stage init **execs** `/system/bin/init` twice. `execve`
+resets all caught signal handlers to SIG_DFL — so even a working
+trap handler is gone by second-stage init, and second-stage init's
+first blocked syscall (mount from `.rc`, `setns`, `unshare`, …)
+kills it. This cannot explain the *empty* trap log for first-stage
+mounts, but it is a real second wall immediately behind the first:
+fixing cause 1 alone is not enough for boot. The durable fix is a
+custom-built init (AOSP source, guest mode: no first-stage mounts,
+handler installed from inside init itself), or an LD_PRELOAD
+constructor — but first-stage init calls `clearenv()` before the
+exec, which wipes LD_PRELOAD, so a preload alone does not survive
+either.
+
+### Decisive experiment shipped (rootfs m2.3-2)
+
+The probe now attempts `mount()` itself (`guest_probe.c`):
+- `OK:45` — mount() returned 0: the trap handler works on this
+  phone. Then init's death is cause 2 (exec-reset) or later, and
+  the next step is handler persistence across exec / custom init.
+- `OK:46` — mount() returned -1: the handler answered -ENOSYS
+  (table gap) or the call really failed.
+- `ERR:RUN:killed by signal 31` on the probe — the handler never
+  ran on this phone: cause 1 (KILL filter) or install failure.
+  Next step is the avoid-the-syscall pivot (custom-built init).
+- The handler now writes an `installed` marker into the trap log
+  at install time, and the JNI result always carries a trap field:
+  `[traps: no-log]` when the log is missing/empty. Rootfs version
+  bumped to m2.3-2 so the log identifies the build.
+
+## Next step (updated)
+
+User phone test, same steps as M2.3, on the new green Build
+OpenPhone run: install the artifact, Settings → "Test AOSP guest
+boot (Phase 2)", wait ~45 s, export the debug log. Read the probe
+line first — it now decides the branch (45 → exec-reset work,
+SIGSYS on probe → KILL pivot). Then M2.4 as before.
