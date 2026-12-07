@@ -12,10 +12,16 @@
 //
 // Exit codes (the phone test reads only the exit code — the child's
 // stdout is not visible from the app):
-//   42  all checks passed
+//   42  all checks passed (mount test not run — old probe)
 //   43  property missing or != "10"
 //   44  rootfs file open failed (redirect broken / rootfs incomplete)
-//   45  any other failure
+//   45  all checks passed AND mount() returned 0: the SIGSYS trap
+//       handler is installed and emulating on this phone
+//   46  checks passed but mount() returned -1: the trap handler
+//       answered -ENOSYS (or the call really failed)
+//   (dying with SIGSYS instead of returning means the handler never
+//   ran: either the filter kills instead of trapping, or the handler
+//   was never installed in this process — see PHASE2-SIGSYS.md)
 //
 // Build (see guestengine/tools/make-rootfs.sh, which does this):
 //   aarch64-linux-android29-clang -O2 -o guestprobe guest_probe.c
@@ -25,6 +31,7 @@
 // host test (x86_64); it is cross-compiled only.
 #include <fcntl.h>
 #include <string.h>
+#include <sys/mount.h>
 #include <unistd.h>
 
 // Declared by hand: bionic exports __system_property_get from libc,
@@ -49,5 +56,12 @@ int main(void) {
     if (check_file("/init.rc") != 0) return 44;
     if (check_file("/system/build.prop") != 0) return 44;
     if (check_file("/system/lib64/libbase.so") != 0) return 44;
-    return 42;
+    // Seccomp-trap test: first-stage init's first blocked syscall is
+    // mount(). The trap must fire before the kernel validates the
+    // arguments, so the target does not matter; /dev exists in the
+    // rootfs. Handler working -> 0 (fake success) -> 45; handler
+    // answering -ENOSYS (or a real failure) -> 46; no handler / KILL
+    // filter -> the process dies with SIGSYS and never returns.
+    if (mount("tmpfs", "/dev", "tmpfs", 0, "") == 0) return 45;
+    return 46;
 }
