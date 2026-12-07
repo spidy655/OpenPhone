@@ -371,6 +371,12 @@ bool install_syscall_trap_handler() {
                 std::strerror(errno));
         return false;
     }
+    // Marker line: proves the handler was actually installed in this
+    // (child) process. The JNI layer reads the trap log back, so the
+    // phone's debug log shows whether the handler was present at all —
+    // the 2026-12-08 phone test had no [traps: ...] suffix at all,
+    // which is how we know the handler never logged a call there.
+    trap_log_append("installed\n", 10);
     log_msg(LOG_INFO, "syscall trap: SIGSYS handler installed");
     return true;
 }
