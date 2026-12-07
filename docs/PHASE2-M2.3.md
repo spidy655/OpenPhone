@@ -247,4 +247,40 @@ if init exits, the log + logcat (`OpenPhoneGuest` tag) show where.
 
 ## Commits (spidy655/OpenPhone, main)
 
-- _fill in after push: SHAs + Actions run numbers + conclusions_
+Head after the build fixes: `24922ebc148ab05c6467bbf7b3a453b666eab011`.
+Per-file commits (one per `putfile`, all with the message "Phase 2
+M2.3: guest rootfs in assets, libguestengine in APK, probe-first boot
+test" unless noted):
+
+- Native: `virt_devices.cpp` 881e684, `virt_devices.h` b1d086b,
+  `elf_loader.cpp` 5af4b83, `elf_loader.h` 582c5f1,
+  `guest_engine_jni.cpp` 3efbd09, `guest_probe.c` 76c2e13
+- Host test: `host-test/main.cpp` fddd28f, `host-test/Makefile`
+  89d4f35, `host-test/test_guest_sleep.c` e674557
+- Rootfs tooling: `guestengine/tools/make-rootfs.sh` e5f1716
+- App wiring: `app/src/main/cpp/Android.mk` 939b151,
+  `app/src/main/cpp/Application.mk` 7ae3b9e (comment fix baf37e2),
+  `app/build.gradle` 612af6a (fixes 522de37, 24922eb),
+  `GuestRootfs.kt` b862359, `GuestEngineNative.kt` 60ac11a,
+  `SettingFragment.kt` c4d74bb, `setting.xml` 87e8818,
+  `strings.xml` f3b8040, `.gitignore` 105b86c
+- Rootfs asset: `app/src/main/assets/guest-rootfs.zip.b64` 554e68e
+  (blob sha `3fd2ba45a09b00ec606a0b9ea8a3bc3b9b458c5d`, verified
+  byte-identical to the local file after push)
+- Docs: this file 6e2410c, `PLAN.md` 1400749
+
+Actions (all completed, checked 2026-12-07):
+
+- Build OpenPhone run **47877044219 — SUCCESS** at head 24922eb
+  (the APK artifact `openphone-debug-apks` is the one to phone-test).
+  Two earlier runs failed on Gradle config errors, both fixed:
+  run 47875250778 — `arguments()` is not a method on
+  `NdkBuildOptions` in this AGP version (fixed 522de37: settings
+  moved to `Application.mk`); run 47876137293 — `ndk abiFilters`
+  conflicts with `splits.abi` (fixed 24922eb: abiFilters dropped).
+- GuestEngine run **47875118675 — SUCCESS** at head e5f1716:
+  `host-test` 86 PASS / 0 FAIL (redirect + timeout sections
+  present, `ALL PASS`), `arm64-cross` success. Two intermediate
+  runs failed at mid-push heads (fddd28f, 89d4f35 —
+  `test_guest_sleep.c` not yet pushed when the Makefile referencing
+  it landed); the final state is green.
