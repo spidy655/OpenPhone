@@ -46,6 +46,11 @@
                 android:key="debug_log_clear"
                 android:title="@string/debug_log_clear" />
 
+            <Preference
+                android:key="aosp_guest_boot_test"
+                android:title="@string/aosp_guest_boot_test"
+                android:summary="@string/aosp_guest_boot_test_summary" />
+
     </PreferenceCategory>
 
 </PreferenceScreen>
