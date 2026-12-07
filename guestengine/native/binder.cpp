@@ -229,9 +229,24 @@ int32_t BinderRouter::transactServiceManager(uint32_t code, Parcel& data, Parcel
         return 0;
     }
     if (code == kPingTransaction) return 0;
+    // Real libbinder (BpServiceManager) writes the interface token
+    // first: [String16 "android.os.IServiceManager"][String16 name].
+    // The host tests send just [String16 name]. Accept both: read the
+    // first string; if it is the descriptor, read the next as the name.
+    // (This is what the generated BnServiceManager does via
+    // CHECK_INTERFACE, except it rejects a missing token outright.)
     std::u16string name16;
+    auto read_name = [&]() -> bool {
+        std::u16string first;
+        if (!data.readString16(&first)) return false;
+        name16 = first;
+        if (first == utf8_to_utf16(serviceManagerDescriptor())) {
+            if (!data.readString16(&name16)) return false;
+        }
+        return true;
+    };
     if (code == kGetService || code == kCheckService) {
-        if (!data.readString16(&name16)) return -22;  // -EINVAL
+        if (!read_name()) return -22;  // -EINVAL
         std::string name = utf16_to_utf8(name16);
         int32_t handle = handleFor(name);
         if (code == kGetService) {
@@ -242,7 +257,7 @@ int32_t BinderRouter::transactServiceManager(uint32_t code, Parcel& data, Parcel
         return 0;
     }
     if (code == kAddService) {
-        if (!data.readString16(&name16)) return -22;
+        if (!read_name()) return -22;
         int32_t handle = -1;
         if (!data.readStrongBinder(&handle)) return -22;
         bool allow_isolated = false;
@@ -260,7 +275,16 @@ int32_t BinderRouter::transactServiceManager(uint32_t code, Parcel& data, Parcel
     }
     if (code == kListServices) {
         int32_t start = 0;
-        data.readInt32(&start);
+        // [token][int32 start] from libbinder, or just [int32 start].
+        size_t saved_pos = data.position();
+        std::u16string maybe_token;
+        if (data.readString16(&maybe_token) &&
+            maybe_token == utf8_to_utf16(serviceManagerDescriptor())) {
+            data.readInt32(&start);
+        } else {
+            data.setPosition(saved_pos);
+            data.readInt32(&start);
+        }
         auto names = listServices();
         if (start < 0 || (size_t)start >= names.size()) {
             reply->writeNullString16();
