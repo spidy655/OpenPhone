@@ -1,28 +1,33 @@
 package top.niunaijun.blackboxa.debug
 
+import android.content.Context
+
 /**
- * OpenPhone Phase 2 (M2.2) — JNI wrapper for the guest engine.
+ * OpenPhone Phase 2 (M2.3) — JNI wrapper for the guest engine.
  *
  * Clean-room: no VPhoneGaGa code/ROM/library, no GrapheneOS image/code.
  * The native side (guestengine/native/) is a clean-room ELF loader +
  * user-space Binder stub, proven on a Linux host (see
- * docs/PHASE2-M2.2.md): it runs dynamic PIE guests through the system
- * ld.so and static-PIE guests, and cross-compiles for arm64-android
- * API 29. It is NOT wired into the Gradle build yet on purpose: the
- * Phase 1 container engine must keep building unchanged. The native
- * library (libguestengine.so) is compiled standalone by the CI
- * workflow guestengine.yml; until it is packaged into the APK,
- * [isAvailable] is false and [RealGuestEngine] refuses to boot.
+ * docs/PHASE2-M2.2.md and docs/PHASE2-M2.3.md): it runs dynamic PIE
+ * guests through the guest linker and static-PIE guests, and
+ * cross-compiles for arm64-android API 29. Since M2.3 the native
+ * library (libguestengine.so) is built into the APK by the Gradle
+ * ndkBuild step (app/src/main/cpp/Android.mk), so [isAvailable] is
+ * true in a normal build; it stays false only if the native build is
+ * skipped.
  *
  * Native contract (guest_engine_jni.cpp):
- *   nativeBootGuest(rootfs, prog, args) -> String
+ *   nativeBootGuest(rootfs, prog, args, timeoutSeconds) -> String
  *     "OK:<exit-code>"        guest ran and exited
  *     "ERR:<phase>:<message>" loader / binder / run failure
+ *     "ERR:RUN:timeout:<secs>" guest still running after <secs>s
+ *                              (killed); for init this means it stayed
+ *                              up — the boot signal, not a crash
  *     phases: LOADER, BINDER, INIT, RUN
  */
 object GuestEngineNative {
 
-    /** True once libguestengine.so loaded; false until it ships in the APK. */
+    /** True once libguestengine.so loaded; false when the native build is missing. */
     val isAvailable: Boolean
 
     init {
@@ -43,20 +48,34 @@ object GuestEngineNative {
     external fun nativeBootGuest(
         rootfs: String,
         prog: String,
-        args: Array<String>
+        args: Array<String>,
+        timeoutSeconds: Int
     ): String
 }
 
 /**
  * GuestEngine implementation backed by the native loader. Walks the
  * boot phases and debug-logs each one, so a phone test produces the
- * same 0-to-100 log the host test does. Guest init is NOT booted yet:
- * the native side runs one program (e.g. /system/bin/linker64 or a
- * test guest) and returns; wiring real guest init (with syscall
- * interposition for /dev/binder, /dev/ashmem, /dev/__properties__) is
- * the next M2.2 step after the loader is proven on device.
+ * same 0-to-100 log the host test does.
+ *
+ * Boot flow (M2.3, staged so a failure points at the broken layer):
+ *   1. Extract the bundled rootfs ([GuestRootfs]) if needed.
+ *   2. Probe: run /system/bin/guestprobe (15s bound). It checks from
+ *      inside the guest that __system_property_get returns "10" and
+ *      that /init.rc + /system/build.prop open from the rootfs. Exit
+ *      42 = the whole loader + linker + hook + redirect + property
+ *      chain works. Any other result stops here: running init on a
+ *      broken chain would only produce noise.
+ *   3. Init: run /system/bin/init with a 30s bound. Init never exits
+ *      on its own, so a timeout here means it stayed up — that is the
+ *      M2.3 boot signal. If init exits by itself, its exit code is
+ *      logged and returned as an error.
+ *
+ * This engine never runs automatically and never touches the Phase 1
+ * container launch path; it is only invoked from the manual test
+ * entry in Settings.
  */
-class RealGuestEngine : GuestEngine {
+class RealGuestEngine(private val appContext: Context) : GuestEngine {
 
     private val phases = mutableMapOf<Int, GuestEngine.BootPhase>()
 
@@ -66,6 +85,14 @@ class RealGuestEngine : GuestEngine {
             "GUESTENGINE",
             "instance=$instanceId op=phase phase=$phase"
         )
+    }
+
+    private fun runNative(rootfs: String, prog: String, timeoutSeconds: Int): String {
+        return try {
+            GuestEngineNative.nativeBootGuest(rootfs, prog, emptyArray(), timeoutSeconds)
+        } catch (e: UnsatisfiedLinkError) {
+            "ERR:LOADER:libguestengine.so failed to load: ${e.message}"
+        }
     }
 
     override fun bootInstance(instanceId: Int): GuestEngine.Result {
@@ -79,24 +106,102 @@ class RealGuestEngine : GuestEngine {
             return GuestEngine.Result.NotImplemented
         }
         setPhase(instanceId, GuestEngine.BootPhase.LOADER)
-        // The guest rootfs is not populated yet (no AOSP 10 image is
-        // bundled); this call is a placeholder until the M2.2 image
-        // step lands. It is never reached in the current APK because
-        // isAvailable is false until the library ships.
-        val rootfs = "/data/data/top.niunaijun.blackboxa/files/guest"
-        val result = try {
-            GuestEngineNative.nativeBootGuest(rootfs, "$rootfs/system/bin/init", emptyArray())
-        } catch (e: UnsatisfiedLinkError) {
-            "ERR:LOADER:libguestengine.so failed to load: ${e.message}"
+        val rootfsDir = GuestRootfs.prepare(appContext)
+        if (rootfsDir == null) {
+            setPhase(instanceId, GuestEngine.BootPhase.FAILED)
+            DebugLog.log(
+                "GUESTENGINE",
+                "instance=$instanceId op=boot result=ERROR detail=rootfs prepare failed"
+            )
+            return GuestEngine.Result.Error(
+                GuestEngine.BootPhase.FAILED,
+                "guest rootfs prepare failed (see GUESTROOTFS log)"
+            )
         }
-        return when {
-            result.startsWith("OK:") -> {
-                setPhase(instanceId, GuestEngine.BootPhase.INIT)
+        val rootfs = rootfsDir.absolutePath
+        DebugLog.log(
+            "GUESTENGINE",
+            "instance=$instanceId op=boot rootfs=$rootfs"
+        )
+
+        // Stage 1: probe.
+        DebugLog.log(
+            "GUESTENGINE",
+            "instance=$instanceId op=probe prog=$rootfs/system/bin/guestprobe timeout=15"
+        )
+        val probe = runNative(rootfs, "$rootfs/system/bin/guestprobe", 15)
+        when (probe) {
+            "OK:42" -> DebugLog.log(
+                "GUESTENGINE",
+                "instance=$instanceId op=probe result=PASS detail=$probe " +
+                    "meaning=guest property is 10 and rootfs redirect works"
+            )
+            "OK:43" -> {
+                setPhase(instanceId, GuestEngine.BootPhase.FAILED)
                 DebugLog.log(
                     "GUESTENGINE",
-                    "instance=$instanceId op=boot result=OK detail=$result"
+                    "instance=$instanceId op=probe result=FAIL detail=$probe " +
+                        "meaning=guest property ro.build.version.release is not 10"
+                )
+                return GuestEngine.Result.Error(
+                    GuestEngine.BootPhase.FAILED,
+                    "probe: guest property is not 10 ($probe)"
+                )
+            }
+            "OK:44" -> {
+                setPhase(instanceId, GuestEngine.BootPhase.FAILED)
+                DebugLog.log(
+                    "GUESTENGINE",
+                    "instance=$instanceId op=probe result=FAIL detail=$probe " +
+                        "meaning=rootfs redirect or rootfs file open failed"
+                )
+                return GuestEngine.Result.Error(
+                    GuestEngine.BootPhase.FAILED,
+                    "probe: rootfs redirect/open failed ($probe)"
+                )
+            }
+            else -> {
+                setPhase(instanceId, GuestEngine.BootPhase.FAILED)
+                DebugLog.log(
+                    "GUESTENGINE",
+                    "instance=$instanceId op=probe result=ERROR detail=$probe"
+                )
+                return GuestEngine.Result.Error(
+                    GuestEngine.BootPhase.FAILED,
+                    "probe failed: $probe"
+                )
+            }
+        }
+
+        // Stage 2: guest init, 30s bound.
+        setPhase(instanceId, GuestEngine.BootPhase.INIT)
+        DebugLog.log(
+            "GUESTENGINE",
+            "instance=$instanceId op=bootInit prog=$rootfs/system/bin/init timeout=30"
+        )
+        val result = runNative(rootfs, "$rootfs/system/bin/init", 30)
+        return when {
+            result.startsWith("ERR:RUN:timeout:") -> {
+                // Init never exits on its own: still running after 30s
+                // is the boot signal.
+                DebugLog.log(
+                    "GUESTENGINE",
+                    "instance=$instanceId op=boot result=OK detail=$result " +
+                        "meaning=guest init stayed up for 30s (boot-to-shell signal)"
                 )
                 GuestEngine.Result.Ok(GuestEngine.BootPhase.INIT)
+            }
+            result.startsWith("OK:") -> {
+                setPhase(instanceId, GuestEngine.BootPhase.FAILED)
+                DebugLog.log(
+                    "GUESTENGINE",
+                    "instance=$instanceId op=boot result=ERROR detail=$result " +
+                        "meaning=guest init exited by itself (expected to stay up)"
+                )
+                GuestEngine.Result.Error(
+                    GuestEngine.BootPhase.FAILED,
+                    "guest init exited by itself: $result"
+                )
             }
             result.startsWith("ERR:BINDER:") -> {
                 setPhase(instanceId, GuestEngine.BootPhase.BINDER)
