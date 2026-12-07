@@ -206,6 +206,14 @@ public class BActivityThread extends IBActivityThread.Stub {
         if (!BActivityThread.currentActivityThread().isInit()) {
             BActivityThread.currentActivityThread().bindApplication(serviceInfo.packageName, serviceInfo.processName);
         }
+        if (!BActivityThread.currentActivityThread().isInit()) {
+            // bindApplication bailed out (unknown guest package — see
+            // handleBindApplication): mBoundApplication is still null,
+            // so proceeding would NPE on mBoundApplication.info below.
+            // Dropping the service bind instead of crashing the app.
+            Slog.e(TAG, "createService: bind failed for " + serviceInfo.packageName + ", skipping service " + serviceInfo.name);
+            return null;
+        }
         ClassLoader classLoader = BRLoadedApk.get(mBoundApplication.info).getClassLoader();
         Service service;
         try {
@@ -260,6 +268,13 @@ public class BActivityThread extends IBActivityThread.Stub {
     public JobService createJobService(ServiceInfo serviceInfo) {
         if (!BActivityThread.currentActivityThread().isInit()) {
             BActivityThread.currentActivityThread().bindApplication(serviceInfo.packageName, serviceInfo.processName);
+        }
+        if (!BActivityThread.currentActivityThread().isInit()) {
+            // Same guard as createService: bindApplication can bail
+            // out on an unknown guest package, leaving
+            // mBoundApplication null; do not NPE on it below.
+            Slog.e(TAG, "createJobService: bind failed for " + serviceInfo.packageName + ", skipping service " + serviceInfo.name);
+            return null;
         }
         ClassLoader classLoader = BRLoadedApk.get(mBoundApplication.info).getClassLoader();
         JobService service;
@@ -364,6 +379,16 @@ public class BActivityThread extends IBActivityThread.Stub {
         }
 
         PackageInfo packageInfo = BlackBoxCore.getBPackageManager().getPackageInfo(packageName, PackageManager.GET_PROVIDERS, BActivityThread.getUserId());
+        if (packageInfo == null || packageInfo.applicationInfo == null) {
+            // The guest package is not in the virtual package manager
+            // (stale bind for an uninstalled / other-instance app, or
+            // a bind arriving before the package is known). Dropping
+            // the bind instead of crashing the whole app process on
+            // the main thread: 2026-12-08 log showed this NPE killing
+            // OpenPhone at startup on ProxyService binds (P1/P4).
+            Slog.e(TAG, "handleBindApplication: no PackageInfo for " + packageName + ", skipping bind");
+            return;
+        }
         ApplicationInfo applicationInfo = packageInfo.applicationInfo;
         if (packageInfo.providers == null) {
             packageInfo.providers = new ProviderInfo[]{};
