@@ -42,6 +42,11 @@ using IoctlFn = int (*)(int, unsigned long, ...);
 using MmapFn = void* (*)(void*, size_t, int, int, int, off_t);
 using CloseFn = int (*)(int);
 using SyscallFn = long (*)(long, ...);
+using ReadFn = ssize_t (*)(int, void*, size_t);
+using WriteFn = ssize_t (*)(int, const void*, size_t);
+using LseekFn = off_t (*)(int, off_t, int);
+using ReadlinkFn = ssize_t (*)(const char*, char*, size_t);
+using ReadlinkatFn = ssize_t (*)(int, const char*, char*, size_t);
 
 OpenFn g_real_open = nullptr;
 OpenFn g_real_open64 = nullptr;
@@ -52,6 +57,11 @@ MmapFn g_real_mmap = nullptr;
 MmapFn g_real_mmap64 = nullptr;
 CloseFn g_real_close = nullptr;
 SyscallFn g_real_syscall = nullptr;
+ReadFn g_real_read = nullptr;
+WriteFn g_real_write = nullptr;
+LseekFn g_real_lseek = nullptr;
+ReadlinkFn g_real_readlink = nullptr;
+ReadlinkatFn g_real_readlinkat = nullptr;
 
 // Guest libc's __errno_location, resolved from the mapped images.
 // The host and guest libcs lay TLS out differently — their errno
@@ -185,6 +195,7 @@ static_assert(sizeof(BinderNodeInfoForRef) == 24, "binder_node_info_for_ref must
 #define BR_REPLY _IOR('r', 3, BinderTransactionData)
 #define BR_DEAD_REPLY _IO('r', 5)
 #define BR_TRANSACTION_COMPLETE _IO('r', 6)
+#define BR_DEAD_BINDER _IO('r', 15)
 #define BR_FAILED_REPLY _IO('r', 17)
 
 #define BINDER_WRITE_READ _IOWR('b', 1, BinderWriteRead)
@@ -207,6 +218,16 @@ constexpr int32_t kBinderProtocolVersion = 7;
 #endif
 
 constexpr uint32_t kTfOneWay = 0x01;
+
+// flat_binder_object types (AOSP 10, include/binder/IBinder.h).
+// Used to translate objects in a transaction's offsets array, the way
+// the kernel driver does (adapted from the user-supplied vphone-oss
+// clean-room skeleton's vbinder.c object translation).
+constexpr uint32_t kBinderTypeBinder = 0x73626274;      // 'sbbt'
+constexpr uint32_t kBinderTypeWeakBinder = 0x77626274;  // 'wbbt'
+constexpr uint32_t kBinderTypeHandle = 0x73687464;      // 'shdt'
+constexpr uint32_t kBinderTypeWeakHandle = 0x77686474;  // 'whdt'
+constexpr uint32_t kBinderTypeFd = 0x66646474;          // 'fdht'
 
 // Command payload sizes, from the kernel driver (binder.c).
 // BC_INCREFS_DONE / BC_ACQUIRE_DONE carry binder_ptr_cookie (16 bytes);
@@ -450,6 +471,34 @@ long VirtualDeviceManager::real_syscall(long nr, long a1, long a2, long a3, long
     return ::syscall(nr, a1, a2, a3, a4, a5, a6);
 }
 
+ssize_t VirtualDeviceManager::real_read(int fd, void* buf, size_t n) {
+    if (g_real_read) return g_real_read(fd, buf, n);
+    return ::syscall(SYS_read, fd, buf, n);
+}
+
+ssize_t VirtualDeviceManager::real_write(int fd, const void* buf, size_t n) {
+    if (g_real_write) return g_real_write(fd, buf, n);
+    return ::syscall(SYS_write, fd, buf, n);
+}
+
+off_t VirtualDeviceManager::real_lseek(int fd, off_t off, int whence) {
+    if (g_real_lseek) return g_real_lseek(fd, off, whence);
+    return ::syscall(SYS_lseek, fd, off, whence);
+}
+
+ssize_t VirtualDeviceManager::real_readlink(const char* path, char* buf, size_t cap) {
+    if (g_real_readlink) return g_real_readlink(path, buf, cap);
+    // No SYS_readlink on arm64 — readlinkat(AT_FDCWD, ...) is the
+    // same call on every arch we build for.
+    return ::syscall(SYS_readlinkat, AT_FDCWD, path, buf, cap);
+}
+
+ssize_t VirtualDeviceManager::real_readlinkat(int dirfd, const char* path, char* buf,
+                                              size_t cap) {
+    if (g_real_readlinkat) return g_real_readlinkat(dirfd, path, buf, cap);
+    return ::syscall(SYS_readlinkat, dirfd, path, buf, cap);
+}
+
 // ---- VirtualDeviceManager: registry ---------------------------------
 
 void VirtualDeviceManager::attach_binder_domain(VirtFdKind kind, BinderRouter* router,
@@ -619,10 +668,38 @@ bool VirtualDeviceManager::open_rootfs_redirect(const char* path, int flags, mod
     return true;
 }
 
+void VirtualDeviceManager::set_virtual_fs(VirtualFs* vfs) {
+    std::lock_guard<std::mutex> lock(mu_);
+    vfs_ = vfs;
+}
+
 bool VirtualDeviceManager::open_virtual(const char* path, int flags, mode_t mode, int* fd_out) {
     if (!path) return false;
     VirtFdKind kind;
     if (!is_virtual_device_path(path, &kind)) {
+        // M2.4: synthetic /proc, /sys (and /dev nodes not owned
+        // above) come from the virtual filesystem, never the host.
+        // Device nodes (/dev/binder*) are owned by the check above,
+        // so they keep their channel-backed fds.
+        VirtualFs* vfs = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            vfs = vfs_;
+        }
+        if (vfs && vfs->is_virtual_path(path)) {
+            int vfd = vfs->open(path, flags);
+            if (vfd >= 0) {
+                *fd_out = vfd;
+                return true;
+            }
+            // Handled: report the failure instead of falling through
+            // to the host copy, which would be the wrong file.
+            // (vfs.open returns -errno; the hook reads host errno,
+            // so set it here.)
+            errno = -vfd;
+            *fd_out = -1;
+            return true;
+        }
         // M2.3: not a virtual device — maybe a guest-system file in
         // the rootfs.
         return open_rootfs_redirect(path, flags, mode, fd_out);
@@ -688,7 +765,92 @@ bool VirtualDeviceManager::mmap_virtual(void* addr, size_t len, int prot, int fl
     return false;
 }
 
+bool VirtualDeviceManager::read_virtual(int fd, void* buf, size_t n, ssize_t* ret_out,
+                                        int* errno_out) {
+    VirtualFs* vfs = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        vfs = vfs_;
+    }
+    if (!vfs || !vfs->is_virtual_fd(fd)) return false;
+    ssize_t r = vfs->read(fd, buf, n);
+    if (r < 0) {
+        *errno_out = (int)-r;
+        *ret_out = -1;
+    } else {
+        *ret_out = r;
+    }
+    return true;
+}
+
+bool VirtualDeviceManager::write_virtual(int fd, const void* buf, size_t n, ssize_t* ret_out,
+                                         int* errno_out) {
+    VirtualFs* vfs = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        vfs = vfs_;
+    }
+    if (!vfs || !vfs->is_virtual_fd(fd)) return false;
+    ssize_t r = vfs->write(fd, buf, n);
+    if (r < 0) {
+        *errno_out = (int)-r;
+        *ret_out = -1;
+    } else {
+        *ret_out = r;
+    }
+    return true;
+}
+
+bool VirtualDeviceManager::lseek_virtual(int fd, off_t off, int whence, off_t* ret_out,
+                                         int* errno_out) {
+    VirtualFs* vfs = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        vfs = vfs_;
+    }
+    if (!vfs || !vfs->is_virtual_fd(fd)) return false;
+    off_t r = vfs->lseek(fd, off, whence);
+    if (r < 0) {
+        *errno_out = (int)-r;
+        *ret_out = -1;
+    } else {
+        *ret_out = r;
+    }
+    return true;
+}
+
+bool VirtualDeviceManager::readlink_virtual(const char* path, char* buf, size_t cap,
+                                            ssize_t* ret_out, int* errno_out) {
+    VirtualFs* vfs = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        vfs = vfs_;
+    }
+    if (!vfs || !vfs->is_virtual_path(path)) return false;
+    int n = vfs->readlink(path, buf, cap);
+    if (n == -ENOENT) {
+        // Owned-prefix path with no such node: never forward to the
+        // host (a host pid could exist there and leak).
+        *ret_out = -1;
+        *errno_out = ENOENT;
+        return true;
+    }
+    if (n < 0) return false;  // -EINVAL: not a symlink; fall through
+    *ret_out = n;
+    return true;
+}
+
 bool VirtualDeviceManager::close_virtual(int fd) {
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (vfs_ && vfs_->is_virtual_fd(fd)) {
+            // vfs.close returns 0 or -errno; the fd is gone either
+            // way, so the hook reports success like a real close of
+            // a valid descriptor.
+            vfs_->close(fd);
+            return true;
+        }
+    }
     int host_fd = -1;
     {
         std::lock_guard<std::mutex> lock(mu_);
@@ -800,11 +962,86 @@ int VirtualDeviceManager::handle_binder_ioctl(VirtFd& vfd, unsigned long request
                     break;
                 }
                 const int32_t handle = (int32_t)(uint32_t)txn.target;
-                Parcel data;
+                // Translate flat_binder_objects in the offsets array,
+                // like the kernel driver (and the vphone-oss vbinder):
+                // a local object (type BINDER) published by the guest
+                // gets a handle from the router; a handle object is
+                // validated against the router. The translated copy is
+                // what the router sees.
+                std::vector<uint8_t> txn_bytes;
+                bool txn_bad_object = false;
                 if (txn.data_size > 0) {
                     const auto* p = reinterpret_cast<const uint8_t*>(txn.data_buffer);
-                    data = Parcel(std::vector<uint8_t>(p, p + txn.data_size));
+                    txn_bytes.assign(p, p + txn.data_size);
+                    const uint64_t n_offsets = txn.offsets_size / 4;
+                    const auto* off_p =
+                        reinterpret_cast<const uint32_t*>(txn.data_offsets);
+                    for (uint64_t oi = 0; oi < n_offsets; ++oi) {
+                        uint32_t off = 0;
+                        std::memcpy(&off, off_p + oi, 4);
+                        if (off + sizeof(FlatBinderObject) > txn_bytes.size()) {
+                            log_msg(LOG_ERROR,
+                                    "virt: binder object offset %u out of range", off);
+                            txn_bad_object = true;
+                            break;
+                        }
+                        FlatBinderObject obj{};
+                        std::memcpy(&obj, txn_bytes.data() + off, sizeof(obj));
+                        if (obj.type == kBinderTypeBinder ||
+                            obj.type == kBinderTypeWeakBinder) {
+                            if (!dom->router) {
+                                txn_bad_object = true;
+                                break;
+                            }
+                            int32_t new_handle = dom->router->registerLocalBinder(
+                                obj.binder, obj.cookie);
+                            if (new_handle < 0) {
+                                txn_bad_object = true;
+                                break;
+                            }
+                            obj.type = (obj.type == kBinderTypeBinder)
+                                           ? kBinderTypeHandle
+                                           : kBinderTypeWeakHandle;
+                            obj.flags = 0x7f | 0x100;
+                            obj.binder = (uint64_t)(uint32_t)new_handle;
+                            obj.cookie = 0;
+                            std::memcpy(txn_bytes.data() + off, &obj, sizeof(obj));
+                            log_msg(LOG_DEBUG,
+                                    "virt: binder local object -> handle %d", new_handle);
+                        } else if (obj.type == kBinderTypeHandle ||
+                                   obj.type == kBinderTypeWeakHandle) {
+                            // Handle objects pass through unchanged;
+                            // transact() below rejects unknown handles
+                            // with BR_FAILED_REPLY.
+                        } else if (obj.type == kBinderTypeFd) {
+                            // No SCM_RIGHTS yet: the fd number travels
+                            // as data only. Logged; not rejected.
+                            log_msg(LOG_ERROR,
+                                    "virt: binder fd object passed without "
+                                    "SCM_RIGHTS (not implemented)");
+                        } else if (obj.type != 0) {
+                            log_msg(LOG_ERROR,
+                                    "virt: binder unknown object type 0x%x", obj.type);
+                            txn_bad_object = true;
+                            break;
+                        }
+                    }
                 }
+                if (txn_bad_object) {
+                    uint32_t failed = BR_FAILED_REPLY;
+                    if (read_consumed + 8 > read_size) {
+                        *errno_out = ENOMEM;
+                        return -1;
+                    }
+                    uint32_t complete = BR_TRANSACTION_COMPLETE;
+                    std::memcpy(read_buf + read_consumed, &complete, 4);
+                    read_consumed += 4;
+                    std::memcpy(read_buf + read_consumed, &failed, 4);
+                    read_consumed += 4;
+                    break;
+                }
+                Parcel data;
+                if (!txn_bytes.empty()) data = Parcel(std::move(txn_bytes));
                 Parcel reply;
                 int32_t status = dom->channel->transact(handle, txn.code, data, &reply);
                 // Reply layout in the read buffer:
@@ -881,7 +1118,29 @@ int VirtualDeviceManager::handle_binder_ioctl(VirtFd& vfd, unsigned long request
                     *errno_out = EINVAL;
                     return -1;
                 }
-                write_consumed += 4;  // u32 handle; no refcounting yet
+                uint32_t ref_handle = 0;
+                std::memcpy(&ref_handle, write_buf + write_consumed, 4);
+                write_consumed += 4;
+                // Reference counting, tracked in the router (adapted
+                // from the vphone-oss vbinder node/ref tables). The
+                // context manager (handle 0) is always valid.
+                if (dom->router) {
+                    const bool strong =
+                        (cmd == BC_ACQUIRE || cmd == BC_RELEASE);
+                    bool ok = false;
+                    if (cmd == BC_ACQUIRE || cmd == BC_INCREFS) {
+                        ok = dom->router->acquireRef((int32_t)ref_handle, strong);
+                    } else {
+                        ok = dom->router->releaseRef((int32_t)ref_handle, strong);
+                    }
+                    if (!ok) {
+                        log_msg(LOG_ERROR,
+                                "virt: binder ref op cmd=0x%x handle=%u rejected",
+                                cmd, ref_handle);
+                        *errno_out = EINVAL;
+                        return -1;
+                    }
+                }
                 break;
             }
             case BC_ACQUIRE_RESULT: {
@@ -925,16 +1184,33 @@ int VirtualDeviceManager::handle_binder_ioctl(VirtFd& vfd, unsigned long request
             }
             case BC_REQUEST_DEATH_NOTIFICATION:
             case BC_CLEAR_DEATH_NOTIFICATION: {
-                // Death notifications are not implemented yet; consume
-                // and succeed so callers that link (and ignore the
-                // result) keep working. Logged loudly on purpose.
                 if (!need(kSizeHandleCookie)) {
                     *errno_out = EINVAL;
                     return -1;
                 }
+                uint32_t dn_handle = 0;
+                uint64_t dn_cookie = 0;
+                std::memcpy(&dn_handle, write_buf + write_consumed, 4);
+                std::memcpy(&dn_cookie, write_buf + write_consumed + 4, 8);
                 write_consumed += kSizeHandleCookie;
-                log_msg(LOG_ERROR,
-                        "virt: binder death notification requested (not implemented, ignored)");
+                if (dom->router) {
+                    bool ok = false;
+                    if (cmd == BC_REQUEST_DEATH_NOTIFICATION) {
+                        ok = dom->router->requestDeathNotification(
+                            (int32_t)dn_handle, dn_cookie);
+                    } else {
+                        ok = dom->router->clearDeathNotification(
+                            (int32_t)dn_handle, dn_cookie);
+                    }
+                    if (!ok) {
+                        log_msg(LOG_ERROR,
+                                "virt: binder death notification cmd=0x%x "
+                                "handle=%u rejected",
+                                cmd, dn_handle);
+                        *errno_out = EINVAL;
+                        return -1;
+                    }
+                }
                 break;
             }
             case BC_DEAD_BINDER_DONE: {
@@ -949,6 +1225,22 @@ int VirtualDeviceManager::handle_binder_ioctl(VirtFd& vfd, unsigned long request
                 log_msg(LOG_ERROR, "virt: binder unknown command 0x%x", cmd);
                 *errno_out = EINVAL;
                 return -1;
+        }
+    }
+    // Deliver queued death notifications (BR_DEAD_BINDER + cookie)
+    // for handles whose last strong ref was released.
+    if (dom->router) {
+        auto dead = dom->router->takeDeadBinderEvents();
+        for (const auto& ev : dead) {
+            if (read_consumed + 12 > read_size) break;  // no room; drop (logged)
+            uint32_t br_dead = BR_DEAD_BINDER;
+            std::memcpy(read_buf + read_consumed, &br_dead, 4);
+            read_consumed += 4;
+            uint64_t cookie = ev.second;
+            std::memcpy(read_buf + read_consumed, &cookie, 8);
+            read_consumed += 8;
+            log_msg(LOG_INFO, "virt: binder BR_DEAD_BINDER handle=%d cookie=%llu",
+                    ev.first, (unsigned long long)cookie);
         }
     }
     bwr->write_consumed = write_consumed;
@@ -1124,6 +1416,18 @@ bool GuestInterposition::init(const std::string& build_prop_path) {
     vdev_.attach_binder_domain(VirtFdKind::kHwBinder, &hw_router_, &hw_channel_);
     vdev_.attach_binder_domain(VirtFdKind::kVndBinder, &vnd_router_, &vnd_channel_);
     vdev_.set_property_store(&props_);
+    // Virtual filesystem (M2.4): synthetic /proc, /sys, /dev for the
+    // guest. Identity is the guest init's (pid 1, system uid); the
+    // package/process names are synthetic — the guest must never
+    // observe a host package name.
+    GuestIdentity gid;
+    gid.pid = 1;
+    gid.uid = 10000;
+    gid.gid = 10000;
+    gid.package_name = "";
+    gid.process_name = "app_process";
+    vfs_.init(gid);
+    vdev_.set_virtual_fs(&vfs_);
     g_active_manager = &vdev_;
     return true;
 }
@@ -1265,6 +1569,83 @@ int guest_close_hook(int fd) {
     }
     tp.restore();
     return VirtualDeviceManager::real_close(fd);
+}
+
+ssize_t guest_read_hook(int fd, void* buf, size_t n) {
+    HostTpGuard tp;
+    if (g_active_manager) {
+        ssize_t ret = -1;
+        int err = 0;
+        if (g_active_manager->read_virtual(fd, buf, n, &ret, &err)) {
+            tp.restore();
+            if (ret < 0) set_guest_errno(err ? err : EIO);
+            return ret;
+        }
+    }
+    tp.restore();
+    return VirtualDeviceManager::real_read(fd, buf, n);
+}
+
+ssize_t guest_write_hook(int fd, const void* buf, size_t n) {
+    HostTpGuard tp;
+    if (g_active_manager) {
+        ssize_t ret = -1;
+        int err = 0;
+        if (g_active_manager->write_virtual(fd, buf, n, &ret, &err)) {
+            tp.restore();
+            if (ret < 0) set_guest_errno(err ? err : EIO);
+            return ret;
+        }
+    }
+    tp.restore();
+    return VirtualDeviceManager::real_write(fd, buf, n);
+}
+
+off_t guest_lseek_hook(int fd, off_t off, int whence) {
+    HostTpGuard tp;
+    if (g_active_manager) {
+        off_t ret = -1;
+        int err = 0;
+        if (g_active_manager->lseek_virtual(fd, off, whence, &ret, &err)) {
+            tp.restore();
+            if (ret < 0) set_guest_errno(err ? err : EINVAL);
+            return ret;
+        }
+    }
+    tp.restore();
+    return VirtualDeviceManager::real_lseek(fd, off, whence);
+}
+
+ssize_t guest_readlink_hook(const char* path, char* buf, size_t cap) {
+    HostTpGuard tp;
+    if (g_active_manager && path) {
+        ssize_t ret = -1;
+        int err = 0;
+        if (g_active_manager->readlink_virtual(path, buf, cap, &ret, &err)) {
+            tp.restore();
+            if (ret < 0) set_guest_errno(err ? err : EINVAL);
+            return ret;
+        }
+    }
+    tp.restore();
+    return VirtualDeviceManager::real_readlink(path, buf, cap);
+}
+
+ssize_t guest_readlinkat_hook(int dirfd, const char* path, char* buf, size_t cap) {
+    HostTpGuard tp;
+    // Only absolute paths can name a virtual node; relative ones
+    // (and dirfd-relative lookups) go to the real readlinkat.
+    if (g_active_manager && path && path[0] == '/') {
+        ssize_t ret = -1;
+        int err = 0;
+        if (g_active_manager->readlink_virtual(path, buf, cap, &ret, &err)) {
+            tp.restore();
+            if (ret < 0) set_guest_errno(err ? err : EINVAL);
+            return ret;
+        }
+    }
+    tp.restore();
+    return VirtualDeviceManager::real_readlinkat(dirfd, path, buf, cap);
 }
 
 long guest_syscall_hook(long nr, ...) {
@@ -1443,6 +1824,13 @@ GotHookEntry g_hook_table[] = {
     {"mmap", (void*)guest_mmap_hook, (void**)&g_real_mmap, "mmap"},
     {"mmap64", (void*)guest_mmap_hook, (void**)&g_real_mmap64, "mmap64"},
     {"close", (void*)guest_close_hook, (void**)&g_real_close, "close"},
+    // Virtual-fs reads/writes: only virtual fds (>= 0x40000000) are
+    // diverted; everything else falls through to the real function.
+    {"read", (void*)guest_read_hook, (void**)&g_real_read, "read"},
+    {"write", (void*)guest_write_hook, (void**)&g_real_write, "write"},
+    {"lseek", (void*)guest_lseek_hook, (void**)&g_real_lseek, "lseek"},
+    {"readlink", (void*)guest_readlink_hook, (void**)&g_real_readlink, "readlink"},
+    {"readlinkat", (void*)guest_readlinkat_hook, (void**)&g_real_readlinkat, "readlinkat"},
     {"syscall", (void*)guest_syscall_hook, (void**)&g_real_syscall, "syscall"},
     {"__system_property_get", (void*)guest_system_property_get_hook, nullptr, nullptr},
     {"__system_property_read", (void*)guest_system_property_read_hook, nullptr, nullptr},
