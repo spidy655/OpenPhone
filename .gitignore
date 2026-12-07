@@ -9,3 +9,6 @@ toolchain/
 upstream-NewBlackbox/
 *.iml
 .idea/
+
+# AOSP 10 source + build outputs (tens of GB, never vendor into git)
+aosp/
