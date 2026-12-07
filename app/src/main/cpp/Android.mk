@@ -14,6 +14,7 @@ LOCAL_SRC_FILES := \
     ../../../../guestengine/native/elf_loader.cpp \
     ../../../../guestengine/native/binder.cpp \
     ../../../../guestengine/native/virt_devices.cpp \
+    ../../../../guestengine/native/vfs.cpp \
     ../../../../guestengine/native/syscall_trap.cpp \
     ../../../../guestengine/native/trampoline.S \
     ../../../../guestengine/native/guest_engine_jni.cpp
