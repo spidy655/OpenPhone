@@ -30,7 +30,13 @@ public class BStorageManagerService extends IBStorageManagerService.Stub impleme
 
     @Override
     public StorageVolume[] getVolumeList(int uid, String packageName, int flags, int userId) throws RemoteException {
-        if (BRStorageManager.get().getVolumeList(0, 0) == null) {
+        // Island/work-profile fix: the probe below used to ask the real service
+        // for user 0's volumes, but the host process runs as another user (10
+        // inside an Island work profile), so the service rejected it with
+        // "Need INTERACT_ACROSS_USERS to get volumes for another user". Ask
+        // for the host user's volumes instead (see BlackBoxCore.toHostUserId).
+        // No-op in the primary profile, where the host user is 0.
+        if (BRStorageManager.get().getVolumeList(BlackBoxCore.toHostUserId(userId), 0) == null) {
             return null;
         }
         try {
