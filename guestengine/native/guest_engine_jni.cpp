@@ -29,12 +29,15 @@
 #include <string>
 #include <vector>
 
+#include <unistd.h>
+
 #ifdef __ANDROID__
 #include <android/log.h>
 #endif
 
 #include "binder.h"
 #include "elf_loader.h"
+#include "syscall_trap.h"
 #include "virt_devices.h"
 
 namespace {
@@ -128,16 +131,47 @@ Java_top_niunaijun_blackboxa_debug_GuestEngineNative_nativeBootGuest(
             return env->NewStringUTF("ERR:BINDER:servicemanager ping failed");
         }
     }
+    // M2.3 SIGSYS fix: the guest child inherits the host app's
+    // seccomp filter; blocked syscalls arrive as a catchable SIGSYS
+    // and the trap handler emulates them. It appends one line per
+    // trapped call to this file, which is read back below so the
+    // phone's debug log names the exact syscall. Fresh per run.
+    const std::string trap_log = rootfs_s + "/syscall-trap.log";
+    ::unlink(trap_log.c_str());
+    set_syscall_trap_log_path(trap_log);
+
     install_interposition_hooks();
     int status = run_program_hooked(loaded, argv, envp, (int)timeout_seconds);
+    // Trap summary for the debug log: last lines of the per-run trap
+    // log, newlines flattened (the Kotlin side logs the whole result
+    // string as one DebugLog line). Capped so a looping guest cannot
+    // blow up the result string.
+    std::string trap_summary;
+    {
+        FILE* f = std::fopen(trap_log.c_str(), "r");
+        if (f) {
+            char buf[4096];
+            size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
+            std::fclose(f);
+            if (n > 0) {
+                buf[n] = '\0';
+                std::string text(buf, n);
+                for (char& c : text) {
+                    if (c == '\n' || c == '\r') c = ';';
+                }
+                trap_summary = " [traps: " + text + "]";
+            }
+        }
+    }
     if (status == -2) {
         char buf[96];
         std::snprintf(buf, sizeof(buf), "ERR:RUN:timeout:%d",
                       (int)timeout_seconds);
-        return env->NewStringUTF(buf);
+        return env->NewStringUTF((std::string(buf) + trap_summary).c_str());
     }
     if (status < 0) {
-        return env->NewStringUTF("ERR:RUN:fork/wait failed");
+        return env->NewStringUTF(
+            ("ERR:RUN:fork/wait failed" + trap_summary).c_str());
     }
     char buf[64];
     if (WIFEXITED(status)) {
@@ -147,5 +181,5 @@ Java_top_niunaijun_blackboxa_debug_GuestEngineNative_nativeBootGuest(
     } else {
         std::snprintf(buf, sizeof(buf), "ERR:RUN:unknown status %d", status);
     }
-    return env->NewStringUTF(buf);
+    return env->NewStringUTF((std::string(buf) + trap_summary).c_str());
 }
