@@ -58,18 +58,27 @@ object GuestEngineNative {
  * boot phases and debug-logs each one, so a phone test produces the
  * same 0-to-100 log the host test does.
  *
- * Boot flow (M2.3, staged so a failure points at the broken layer):
+ * Boot flow (M2.4, staged so a failure points at the broken layer):
  *   1. Extract the bundled rootfs ([GuestRootfs]) if needed.
  *   2. Probe: run /system/bin/guestprobe (15s bound). It checks from
  *      inside the guest that __system_property_get returns "10" and
  *      that /init.rc + /system/build.prop open from the rootfs. Exit
  *      42 = the whole loader + linker + hook + redirect + property
  *      chain works. Any other result stops here: running init on a
- *      broken chain would only produce noise.
- *   3. Init: run /system/bin/init with a 30s bound. Init never exits
- *      on its own, so a timeout here means it stayed up — that is the
- *      M2.3 boot signal. If init exits by itself, its exit code is
- *      logged and returned as an error.
+ *      broken chain would only produce noise. (The probe's mount
+ *      test only runs with an explicit "--mount-test" argument — the
+ *      2026-12-08 phone test proved this device kills mount() with
+ *      SECCOMP_RET_KILL, so the normal flow never attempts it.)
+ *   3. Guest init: run /system/bin/guest-init (NOT the stock AOSP
+ *      init) with a 30s bound and the result-file path as argv[1].
+ *      The stock init cannot boot under the app seccomp KILL filter
+ *      — its first work is mount()/mknod() — so the custom
+ *      guest-mode init (guestengine/native/guest_init.c) verifies
+ *      property 10 + build.prop + virtual /dev/binder and then sleeps
+ *      forever, issuing no blocked syscall. A timeout here plus a
+ *      result file saying "release=10" is the M2.4 boot signal. If
+ *      init exits by itself, its exit code is logged and returned
+ *      as an error.
  *
  * This engine never runs automatically and never touches the Phase 1
  * container launch path; it is only invoked from the manual test
@@ -87,9 +96,14 @@ class RealGuestEngine(private val appContext: Context) : GuestEngine {
         )
     }
 
-    private fun runNative(rootfs: String, prog: String, timeoutSeconds: Int): String {
+    private fun runNative(
+        rootfs: String,
+        prog: String,
+        args: Array<String>,
+        timeoutSeconds: Int
+    ): String {
         return try {
-            GuestEngineNative.nativeBootGuest(rootfs, prog, emptyArray(), timeoutSeconds)
+            GuestEngineNative.nativeBootGuest(rootfs, prog, args, timeoutSeconds)
         } catch (e: UnsatisfiedLinkError) {
             "ERR:LOADER:libguestengine.so failed to load: ${e.message}"
         }
@@ -129,20 +143,18 @@ class RealGuestEngine(private val appContext: Context) : GuestEngine {
             "GUESTENGINE",
             "instance=$instanceId op=probe prog=$rootfs/system/bin/guestprobe timeout=15"
         )
-        val probe = runNative(rootfs, "$rootfs/system/bin/guestprobe", 15)
+        val probe = runNative(rootfs, "$rootfs/system/bin/guestprobe", emptyArray(), 15)
         when (probe) {
             "OK:42" -> DebugLog.log(
                 "GUESTENGINE",
                 "instance=$instanceId op=probe result=PASS detail=$probe " +
-                    "meaning=guest property is 10 and rootfs redirect works (old probe, no mount test)"
+                    "meaning=guest property is 10 and rootfs redirect works"
             )
-            // New probe (rootfs m2.3-2): 45 means the mount test also
-            // passed — the SIGSYS trap handler is installed and
-            // emulating mount() on this phone. That is the decisive
-            // signal for the 2026-12-08 init SIGSYS: if the probe
-            // returns 45 but init still dies with SIGSYS and no
-            // [traps: ...], the fault is past first-stage mounts
-            // (exec resets handlers — see PHASE2-SIGSYS.md).
+            // Probe with "--mount-test" (diagnostic only, not used by
+            // the normal flow): 45 means the mount test also passed
+            // — the SIGSYS trap handler is installed and emulating
+            // mount() on this phone. On a KILL-filter device the
+            // probe dies with SIGSYS instead (see PHASE2-SIGSYS.md).
             "OK:45" -> DebugLog.log(
                 "GUESTENGINE",
                 "instance=$instanceId op=probe result=PASS detail=$probe " +
@@ -197,23 +209,52 @@ class RealGuestEngine(private val appContext: Context) : GuestEngine {
             }
         }
 
-        // Stage 2: guest init, 30s bound.
+        // Stage 2: custom guest-mode init, 30s bound. The stock AOSP
+        // init cannot boot under the app seccomp KILL filter (its
+        // first work is mount()/mknod()); guest-init verifies the
+        // guest world and sleeps forever instead. argv[1] is the
+        // result-file path inside the app's files dir (a host path,
+        // so it falls through the rootfs redirect to the real fs).
         setPhase(instanceId, GuestEngine.BootPhase.INIT)
+        val resultFile = java.io.File(rootfs, "guest-init-result.txt")
         DebugLog.log(
             "GUESTENGINE",
-            "instance=$instanceId op=bootInit prog=$rootfs/system/bin/init timeout=30"
+            "instance=$instanceId op=bootInit prog=$rootfs/system/bin/guest-init " +
+                "resultFile=${resultFile.absolutePath} timeout=30"
         )
-        val result = runNative(rootfs, "$rootfs/system/bin/init", 30)
+        val result = runNative(
+            rootfs,
+            "$rootfs/system/bin/guest-init",
+            arrayOf(resultFile.absolutePath),
+            30
+        )
         return when {
             result.startsWith("ERR:RUN:timeout:") -> {
                 // Init never exits on its own: still running after 30s
-                // is the boot signal.
+                // is the boot signal — but only together with the
+                // result file proving it verified release 10.
+                val verdict = try {
+                    if (resultFile.exists()) resultFile.readText().trim().replace("\n", " ")
+                    else "MISSING"
+                } catch (e: Exception) {
+                    "UNREADABLE:${e.javaClass.simpleName}"
+                }
                 DebugLog.log(
                     "GUESTENGINE",
                     "instance=$instanceId op=boot result=OK detail=$result " +
+                        "guestInitVerdict=$verdict " +
                         "meaning=guest init stayed up for 30s (boot-to-shell signal)"
                 )
-                GuestEngine.Result.Ok(GuestEngine.BootPhase.INIT)
+                if (verdict.contains("release=10")) {
+                    GuestEngine.Result.Ok(GuestEngine.BootPhase.INIT)
+                } else {
+                    setPhase(instanceId, GuestEngine.BootPhase.FAILED)
+                    GuestEngine.Result.Error(
+                        GuestEngine.BootPhase.FAILED,
+                        "guest init stayed up but did not verify release 10 " +
+                            "(verdict=$verdict)"
+                    )
+                }
             }
             result.startsWith("OK:") -> {
                 setPhase(instanceId, GuestEngine.BootPhase.FAILED)
