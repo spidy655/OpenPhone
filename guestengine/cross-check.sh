@@ -14,13 +14,15 @@ fi
 cd "$(dirname "$0")"
 "$CLANG" --sysroot="$SYSROOT" -std=c++17 -Wall -Wextra -fPIC -shared \
   -o /tmp/libguestengine-arm64.so \
-  native/elf_loader.cpp native/binder.cpp native/trampoline.S native/guest_engine_jni.cpp \
-  -llog -pthread
+  native/elf_loader.cpp native/binder.cpp native/virt_devices.cpp native/trampoline.S native/guest_engine_jni.cpp \
+  -llog -ldl -pthread
 echo "arm64 libguestengine.so built OK: $(stat -c%s /tmp/libguestengine-arm64.so) bytes"
 file /tmp/libguestengine-arm64.so || true
-# Also prove the loader/binder objects compile without JNI (pure core).
+# Also prove the loader/binder/interposition objects compile without JNI (pure core).
 "$CLANG" --sysroot="$SYSROOT" -std=c++17 -Wall -Wextra -c \
   native/elf_loader.cpp -o /tmp/elf_loader-arm64.o
 "$CLANG" --sysroot="$SYSROOT" -std=c++17 -Wall -Wextra -c \
   native/binder.cpp -o /tmp/binder-arm64.o
+"$CLANG" --sysroot="$SYSROOT" -std=c++17 -Wall -Wextra -c \
+  native/virt_devices.cpp -o /tmp/virt_devices-arm64.o
 echo "arm64 core objects built OK"
