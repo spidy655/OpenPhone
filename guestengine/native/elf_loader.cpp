@@ -323,24 +323,26 @@ LoadedProgram load_program(const std::string& path,
     std::string interp_path = read_interp(path);
     if (!interp_path.empty()) {
         // Interpreter paths are guest-absolute (/system/bin/linker64).
-        // Resolve them against the search paths' root: try the path
-        // itself, then each search dir's parent tree is not knowable,
-        // so callers must pass the guest rootfs via a search path entry
-        // that is the rootfs itself (we try rootfs + interp_path).
+        // Resolve them against the search paths' root FIRST: on a
+        // phone the host has its own /system/bin/linker64, and
+        // loading that as the guest interpreter would run the host
+        // linker (wrong bionic, wrong API level). Only when no
+        // rootfs candidate exists do we fall back to the path as-is
+        // (the host-test case, where the guest is a host binary and
+        // there is no rootfs).
         std::string resolved;
-        if (::access(interp_path.c_str(), R_OK) == 0) {
+        for (const std::string& dir : lib_search_paths) {
+            // dir is e.g. <rootfs>/system/lib64 ; walk up to rootfs by
+            // stripping the last two components when they look like
+            // system/lib64, else try dir + interp_path.
+            std::string cand = dir + interp_path;
+            if (::access(cand.c_str(), R_OK) == 0) { resolved = cand; break; }
+            // Try <dir>/../.. + interp_path for system/lib64 layout.
+            std::string up = dir + "/../.." + interp_path;
+            if (::access(up.c_str(), R_OK) == 0) { resolved = up; break; }
+        }
+        if (resolved.empty() && ::access(interp_path.c_str(), R_OK) == 0) {
             resolved = interp_path;
-        } else {
-            for (const std::string& dir : lib_search_paths) {
-                // dir is e.g. <rootfs>/system/lib64 ; walk up to rootfs by
-                // stripping the last two components when they look like
-                // system/lib64, else try dir + interp_path.
-                std::string cand = dir + interp_path;
-                if (::access(cand.c_str(), R_OK) == 0) { resolved = cand; break; }
-                // Try <dir>/../.. + interp_path for system/lib64 layout.
-                std::string up = dir + "/../.." + interp_path;
-                if (::access(up.c_str(), R_OK) == 0) { resolved = up; break; }
-            }
         }
         if (resolved.empty()) {
             prog.error = "interpreter not found: " + interp_path;
@@ -821,21 +823,46 @@ static void install_guest_fault_handler() {
     ::sigaction(SIGILL, &sa, nullptr);
 }
 
-static int wait_guest_child(pid_t pid) {
+static int wait_guest_child(pid_t pid, int timeout_seconds) {
+    if (timeout_seconds <= 0) {
+        int status = 0;
+        while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+        }
+        return status;
+    }
+    // Bounded wait (M2.3): guest init never exits on its own, so a
+    // phone boot test would block forever in waitpid. Poll, then kill
+    // the whole guest process group (the child calls setpgid(0, 0)
+    // after fork, so -pid is the guest's group) and report -2.
+    const int deadline_ms = timeout_seconds * 1000;
+    int waited_ms = 0;
+    while (waited_ms < deadline_ms) {
+        int status = 0;
+        pid_t r = ::waitpid(pid, &status, WNOHANG);
+        if (r == pid) return status;
+        if (r < 0 && errno != EINTR) return -1;
+        ::usleep(100 * 1000);
+        waited_ms += 100;
+    }
+    log_msg(LOG_ERROR, "wait_guest_child: guest still running after %ds, killing group %d",
+            timeout_seconds, (int)pid);
+    ::kill(-pid, SIGKILL);
     int status = 0;
     while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
     }
-    return status;
+    return -2;  // timed out (guest killed); see elf_loader.h
 }
 
 int run_program(const LoadedProgram& prog,
                 const std::vector<std::string>& argv,
-                const std::vector<std::string>& envp) {
+                const std::vector<std::string>& envp,
+                int timeout_seconds) {
     if (!prog.ok) { log_msg(LOG_ERROR, "run_program: program not loaded"); return -1; }
     pid_t pid = ::fork();
     if (pid < 0) { log_msg(LOG_ERROR, "fork failed: %s", std::strerror(errno)); return -1; }
-    if (pid > 0) return wait_guest_child(pid);
+    if (pid > 0) return wait_guest_child(pid, timeout_seconds);
     // ---- child: build the initial stack and jump to the entry point ----
+    ::setpgid(0, 0);  // own process group, so a timeout kill takes the whole guest tree
     install_guest_fault_handler();
     uintptr_t sp = build_initial_stack(prog, argv, envp);
     if (!sp) ::_exit(127);
@@ -999,16 +1026,17 @@ static bool install_entry_shim(const LoadedProgram& prog) {
 
 int run_program_hooked(const LoadedProgram& prog,
                        const std::vector<std::string>& argv,
-                       const std::vector<std::string>& envp) {
+                       const std::vector<std::string>& envp,
+                       int timeout_seconds) {
     if (!prog.ok) { log_msg(LOG_ERROR, "run_program_hooked: program not loaded"); return -1; }
     if (!prog.interp.ok) {
         // No interpreter (static PIE): no linker to relocate anything
         // and no dynamic relocations to hook.
-        return run_program(prog, argv, envp);
+        return run_program(prog, argv, envp, timeout_seconds);
     }
     if (!install_entry_shim(prog)) {
         log_msg(LOG_ERROR, "run_program_hooked: entry shim failed; running unhooked");
-        return run_program(prog, argv, envp);
+        return run_program(prog, argv, envp, timeout_seconds);
     }
     // Save the host thread pointer now: the guest linker will switch
     // it to the guest TLS in the child, and the shim installer needs
@@ -1019,9 +1047,10 @@ int run_program_hooked(const LoadedProgram& prog,
     capture_parent_mappings();
     pid_t pid = ::fork();
     if (pid < 0) { log_msg(LOG_ERROR, "fork failed: %s", std::strerror(errno)); return -1; }
-    if (pid > 0) return wait_guest_child(pid);
+    if (pid > 0) return wait_guest_child(pid, timeout_seconds);
     // ---- child: same jump as run_program; the linker relocates and
     // then jumps to the patched entry, which lands in the shim. ----
+    ::setpgid(0, 0);  // own process group, so a timeout kill takes the whole guest tree
     install_guest_fault_handler();
     uintptr_t sp = build_initial_stack(prog, argv, envp);
     if (!sp) ::_exit(127);
