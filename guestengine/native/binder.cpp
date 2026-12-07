@@ -182,6 +182,121 @@ bool BinderRouter::hasService(const std::string& name) const {
     return by_name_.find(name) != by_name_.end();
 }
 
+// ---- Reference counting + death notifications ----------------------
+// Adapted from the node/ref tables in the user-supplied vphone-oss
+// clean-room skeleton (src/userkernel/vbinder.c): the kernel driver
+// keeps a strong/weak count per node and fires BR_DEAD_BINDER when
+// the last strong ref is released. Our router is the node table here.
+
+bool BinderRouter::acquireRef(int32_t handle, bool strong) {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (handle == kServiceManagerHandle || by_handle_.count(handle)) {
+        auto& rc = refs_[handle];  // default-constructs 0/0
+        if (strong) rc.strong += 1;
+        else rc.weak += 1;
+        return true;
+    }
+    return false;
+}
+
+bool BinderRouter::releaseRef(int32_t handle, bool strong) {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (handle != kServiceManagerHandle && !by_handle_.count(handle)) return false;
+    auto it = refs_.find(handle);
+    if (it == refs_.end()) return false;  // nothing acquired: unbalanced release
+    BinderRefCounts& rc = it->second;
+    if (strong) {
+        if (rc.strong <= 0) return false;
+        rc.strong -= 1;
+        if (rc.strong == 0) {
+            // Last strong ref gone: queue BR_DEAD_BINDER for every
+            // live death notification on this handle.
+            auto dit = death_notifications_.find(handle);
+            if (dit != death_notifications_.end()) {
+                for (uint64_t cookie : dit->second) {
+                    dead_events_.push_back({handle, cookie});
+                }
+                death_notifications_.erase(dit);
+            }
+        }
+    } else {
+        if (rc.weak <= 0) return false;
+        rc.weak -= 1;
+    }
+    return true;
+}
+
+bool BinderRouter::refCounts(int32_t handle, BinderRefCounts* out) const {
+    std::lock_guard<std::mutex> lock(mu_);
+    auto it = refs_.find(handle);
+    if (it == refs_.end()) return false;
+    *out = it->second;
+    return true;
+}
+
+bool BinderRouter::requestDeathNotification(int32_t handle, uint64_t cookie) {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (handle != kServiceManagerHandle && !by_handle_.count(handle)) return false;
+    auto& cookies = death_notifications_[handle];
+    for (uint64_t c : cookies) {
+        if (c == cookie) return true;  // already registered
+    }
+    cookies.push_back(cookie);
+    return true;
+}
+
+bool BinderRouter::clearDeathNotification(int32_t handle, uint64_t cookie) {
+    std::lock_guard<std::mutex> lock(mu_);
+    auto it = death_notifications_.find(handle);
+    if (it == death_notifications_.end()) return false;
+    auto& cookies = it->second;
+    for (size_t i = 0; i < cookies.size(); ++i) {
+        if (cookies[i] == cookie) {
+            cookies.erase(cookies.begin() + (long)i);
+            if (cookies.empty()) death_notifications_.erase(it);
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<std::pair<int32_t, uint64_t>> BinderRouter::takeDeadBinderEvents() {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::vector<std::pair<int32_t, uint64_t>> out;
+    out.swap(dead_events_);
+    return out;
+}
+
+int32_t BinderRouter::registerLocalBinder(uint64_t binder, uint64_t cookie) {
+    std::lock_guard<std::mutex> lock(mu_);
+    int32_t handle = next_handle_++;
+    local_binders_[handle] = {binder, cookie};
+    // Stub handler until incoming delivery exists (M2.4): the guest
+    // object lives in the guest process, so a transaction addressed
+    // to it cannot be served from the supervisor yet.
+    by_handle_[handle] = [handle](uint32_t code, Parcel& data, Parcel* reply) {
+        (void)code;
+        (void)data;
+        (void)reply;
+        log_msg(LOG_ERROR,
+                "binder: transact to guest-local binder handle=%d "
+                "(no incoming delivery yet)",
+                handle);
+        return -38;  // -ENOSYS
+    };
+    return handle;
+}
+
+bool BinderRouter::isLocalBinder(int32_t handle) const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return local_binders_.count(handle) != 0;
+}
+
+int BinderRouter::localBinderCount() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return (int)local_binders_.size();
+}
+
 int32_t BinderRouter::handleFor(const std::string& name) const {
     std::lock_guard<std::mutex> lock(mu_);
     auto it = by_name_.find(name);
