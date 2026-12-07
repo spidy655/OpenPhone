@@ -50,6 +50,27 @@
 //    notifications, no refcounting, no server-side incoming
 //    transactions (a looper thread waiting for work gets an empty
 //    read after a short sleep, so it does not spin).
+//
+// ---- Rootfs path redirect (M2.3) ------------------------------------
+// The guest has no chroot (an unprivileged app cannot chroot), so a
+// guest process's absolute paths would otherwise hit the HOST
+// filesystem: init would read the host's /init.rc and /system/build.prop
+// and the guest linker would load the host's /system/lib64/*.so.
+// VirtualDeviceManager::set_rootfs_prefix() points the manager at the
+// extracted guest rootfs; open_virtual()/openat_virtual() then redirect
+// absolute guest-system paths (/system/..., /vendor/..., /init.rc,
+// /default.prop, ...) to <rootfs><path> — but ONLY when that file
+// exists in the rootfs, so /proc, /sys, /dev and anything the rootfs
+// does not provide still fall through to the host. Two limits:
+//   * The guest linker loads init's DT_NEEDED *before* the shim
+//     installs the GOT hooks, so library resolution in that window
+//     relies on LD_LIBRARY_PATH (set by the JNI layer), not on this
+//     redirect. The redirect covers everything opened after the shim
+//     runs: init's own opens, dlopen, and all later guest processes.
+//   * Writes are not redirected: O_CREAT of a path that does not exist
+//     in the rootfs falls through to the host (and fails there — the
+//     guest cannot write to the host /system or /data). A writable
+//     guest /data is an M2.4 item.
 
 #pragma once
 
@@ -116,6 +137,20 @@ public:
     void set_property_store(PropertyStore* store);
     PropertyStore* property_store() const { return props_; }
 
+    // Guest rootfs for the M2.3 path redirect (see header doc). Empty
+    // (the default) disables the redirect. Set once, before the guest
+    // is forked; only read afterwards, so it is safe across fork.
+    void set_rootfs_prefix(const std::string& rootfs);
+    std::string rootfs_prefix() const;
+
+    // Open <rootfs><path> when path is an absolute guest-system path
+    // and that file exists in the rootfs. Returns true when the call
+    // was handled (fd_out set, -1 on open failure with errno set);
+    // false means "not a redirectable path / not in the rootfs — call
+    // the real open". Called by open_virtual()/openat_virtual() after
+    // the virtual-device check, so the hooks get it for free.
+    bool open_rootfs_redirect(const char* path, int flags, mode_t mode, int* fd_out);
+
     bool is_virtual_fd(int fd) const;
 
     // Dispatchers, called from the GOT hooks. Each returns true when
@@ -151,6 +186,8 @@ private:
     mutable std::mutex mu_;
     std::map<int, VirtFd> fds_;
     PropertyStore* props_ = nullptr;
+    // Guest rootfs prefix for the M2.3 path redirect (empty = off).
+    std::string rootfs_;
     // One router+channel per binder domain.
     struct BinderDomain {
         BinderRouter* router = nullptr;
@@ -178,6 +215,11 @@ public:
     // built-in AOSP 10 defaults when the file is missing) and start
     // the three binder channels. Returns false when a channel fails.
     bool init(const std::string& build_prop_path);
+
+    // Point the manager's path redirect at the extracted guest rootfs
+    // (same string as the rootfs argument of the JNI call). Must be
+    // called after init() and before the guest is forked.
+    void set_rootfs(const std::string& rootfs);
 
     VirtualDeviceManager* manager() { return &vdev_; }
     PropertyStore* properties() { return &props_; }
