@@ -14,6 +14,9 @@ test_guest: test_guest.c
 test_guest_staticpie: test_guest.c
 	$(CC) -static-pie -O1 -o $@ $<
 
+test_guest_sleep: test_guest_sleep.c
+	$(CC) -static-pie -O1 -o $@ $<
+
 libtest_lib.so: test_lib.c
 	$(CC) -shared -fPIC -O1 -o $@ $<
 
@@ -32,10 +35,10 @@ host_test: main.cpp $(NATIVE)/elf_loader.cpp $(NATIVE)/binder.cpp $(NATIVE)/virt
 guest_runner: run_guest.cpp $(NATIVE)/elf_loader.cpp $(NATIVE)/trampoline.S
 	$(CXX) $(CXXFLAGS) -o $@ run_guest.cpp $(NATIVE)/elf_loader.cpp $(NATIVE)/trampoline.S -pthread
 
-test: test_guest test_guest_staticpie libtest_lib.so libtest_interpose.so libtest_prop.so test_guest_interpose host_test
+test: test_guest test_guest_staticpie test_guest_sleep libtest_lib.so libtest_interpose.so libtest_prop.so test_guest_interpose host_test
 	./host_test
 
 clean:
-	rm -f test_guest test_guest_staticpie libtest_lib.so libtest_interpose.so libtest_prop.so test_guest_interpose host_test
+	rm -f test_guest test_guest_staticpie test_guest_sleep libtest_lib.so libtest_interpose.so libtest_prop.so test_guest_interpose host_test
 
 .PHONY: all test clean
