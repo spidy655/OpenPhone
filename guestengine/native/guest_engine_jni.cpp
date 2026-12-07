@@ -160,7 +160,17 @@ Java_top_niunaijun_blackboxa_debug_GuestEngineNative_nativeBootGuest(
                     if (c == '\n' || c == '\r') c = ';';
                 }
                 trap_summary = " [traps: " + text + "]";
+            } else {
+                // Log exists but empty: the handler never wrote to it.
+                trap_summary = " [traps: no-log]";
             }
+        } else {
+            // No log file at all: the trap handler never ran in the
+            // child (old build, or install failed). The 2026-12-08
+            // phone test had no [traps: ...] suffix at all, which is
+            // the signature of this case — the result must say so
+            // explicitly instead of silently omitting the field.
+            trap_summary = " [traps: no-log]";
         }
     }
     if (status == -2) {
