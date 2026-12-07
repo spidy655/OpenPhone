@@ -38,7 +38,7 @@ object GuestRootfs {
     const val ASSET_NAME = "guest-rootfs.zip"
 
     /** Bump when the rootfs content changes; forces re-extraction. */
-    const val VERSION = "m2.3-2"
+    const val VERSION = "m2.4-1"
 
     private const val DIR_NAME = "guest-rootfs"
     private const val MARKER_NAME = ".version"
@@ -56,7 +56,8 @@ object GuestRootfs {
         "system/bin/bootstrap/linker64",
         "system/bin/sh",
         "system/bin/toolbox",
-        "system/bin/guestprobe"
+        "system/bin/guestprobe",
+        "system/bin/guest-init"
     )
 
     fun rootfsDir(context: Context): File = File(context.filesDir, DIR_NAME)
