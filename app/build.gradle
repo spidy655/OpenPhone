@@ -17,12 +17,6 @@ android {
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
-        ndk {
-            // The app ships arm64 only (see splits below); the Phase 2
-            // guest engine is arm64-only too (AOSP 10 arm64 guest).
-            abiFilters 'arm64-v8a'
-        }
-
         splits {
             abi {
                 enable true
@@ -49,6 +43,10 @@ android {
     // Android.mk directory); they are NOT passed as Gradle
     // `arguments` — NdkBuildOptions has no such method in this AGP
     // version (run 47875250778: "Could not find method arguments()").
+    // NOTE: do NOT add a defaultConfig.ndk abiFilters block — AGP
+    // rejects it as conflicting with the splits.abi include below
+    // (run 47876137293); the APK is arm64-only via splits, and the
+    // native build is arm64-only via Application.mk's APP_ABI.
     externalNativeBuild {
         ndkBuild {
             path 'src/main/cpp/Android.mk'
