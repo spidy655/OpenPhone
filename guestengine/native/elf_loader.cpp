@@ -1,6 +1,7 @@
 // OpenPhone Phase 2 (M2.2) — clean-room ELF loader implementation.
 // See elf_loader.h for scope and honest limits.
 #include "elf_loader.h"
+#include "syscall_trap.h"
 
 #include <elf.h>
 #include <fcntl.h>
@@ -821,6 +822,12 @@ static void install_guest_fault_handler() {
     ::sigaction(SIGSEGV, &sa, nullptr);
     ::sigaction(SIGBUS, &sa, nullptr);
     ::sigaction(SIGILL, &sa, nullptr);
+    // SIGSYS trap handler (syscall_trap.cpp): the guest runs under the
+    // host app's seccomp filter, whose SECCOMP_RET_TRAP turns blocked
+    // syscalls (e.g. first-stage init's mount) into a catchable
+    // SIGSYS; the handler emulates the call and resumes the guest.
+    // Installed here so both run paths (plain and hooked) get it.
+    install_syscall_trap_handler();
 }
 
 static int wait_guest_child(pid_t pid, int timeout_seconds) {
