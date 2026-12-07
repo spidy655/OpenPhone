@@ -550,12 +550,83 @@ int VirtualDeviceManager::new_properties_fd() {
     return host_fd;
 }
 
+// ---- Rootfs path redirect (M2.3) -------------------------------------
+// Guest-system paths belong to the extracted rootfs, not the host.
+// Directory prefixes (matched up to the trailing '/') and exact root
+// files. /data is deliberately NOT here: the rootfs ships no /data
+// files, and guest writes there need a writable overlay (M2.4).
+bool is_redirectable_guest_path(const char* path) {
+    static const char* kPrefixes[] = {
+        "/system/", "/vendor/", "/product/", "/odm/", "/oem/", "/apex/",
+    };
+    for (const char* p : kPrefixes) {
+        if (std::strncmp(path, p, std::strlen(p)) == 0) return true;
+    }
+    static const char* kExact[] = {
+        "/init.rc", "/init.environ.rc", "/init.usb.rc",
+        "/init.usb.configfs.rc", "/init.zygote32.rc",
+        "/init.zygote32_64.rc", "/init.zygote64_32.rc",
+        "/default.prop", "/ueventd.rc", "/sepolicy",
+    };
+    for (const char* p : kExact) {
+        if (std::strcmp(path, p) == 0) return true;
+    }
+    if (std::strncmp(path, "/fstab.", 7) == 0) return true;
+    if (std::strncmp(path, "/sepolicy.", 10) == 0) return true;
+    return false;
+}
+
+void VirtualDeviceManager::set_rootfs_prefix(const std::string& rootfs) {
+    std::lock_guard<std::mutex> lock(mu_);
+    rootfs_ = rootfs;
+    while (!rootfs_.empty() && rootfs_.back() == '/') rootfs_.pop_back();
+    log_msg(LOG_INFO, "virt: rootfs redirect prefix set to %s", rootfs_.c_str());
+}
+
+std::string VirtualDeviceManager::rootfs_prefix() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return rootfs_;
+}
+
+bool VirtualDeviceManager::open_rootfs_redirect(const char* path, int flags, mode_t mode,
+                                                int* fd_out) {
+    if (!path || path[0] != '/') return false;
+    if (!is_redirectable_guest_path(path)) return false;
+    std::string rootfs;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        rootfs = rootfs_;
+    }
+    if (rootfs.empty()) return false;
+    std::string cand = rootfs + path;
+    // Only redirect when the file actually exists in the rootfs.
+    // Anything else falls through to the real open (host /proc, /sys,
+    // or a guest file the rootfs does not provide).
+    if (::access(cand.c_str(), F_OK) != 0) return false;
+    // Raw syscall, not real_open: the saved original is a guest-libc
+    // function and must not run under the host thread pointer (same
+    // rule as mmap_virtual / close_virtual).
+    int fd = (int)::syscall(SYS_openat, AT_FDCWD, cand.c_str(), flags, mode);
+    if (fd < 0) {
+        // The file exists but could not be opened: report the failure
+        // rather than silently falling through to the host copy,
+        // which would be the wrong file.
+        *fd_out = -1;
+        return true;
+    }
+    log_msg(LOG_DEBUG, "virt: %s -> rootfs %s (fd %d)", path, cand.c_str(), fd);
+    *fd_out = fd;
+    return true;
+}
+
 bool VirtualDeviceManager::open_virtual(const char* path, int flags, mode_t mode, int* fd_out) {
-    (void)flags;
-    (void)mode;
     if (!path) return false;
     VirtFdKind kind;
-    if (!is_virtual_device_path(path, &kind)) return false;
+    if (!is_virtual_device_path(path, &kind)) {
+        // M2.3: not a virtual device — maybe a guest-system file in
+        // the rootfs.
+        return open_rootfs_redirect(path, flags, mode, fd_out);
+    }
     int fd = -1;
     switch (kind) {
         case VirtFdKind::kBinder:
@@ -1055,6 +1126,10 @@ bool GuestInterposition::init(const std::string& build_prop_path) {
     vdev_.set_property_store(&props_);
     g_active_manager = &vdev_;
     return true;
+}
+
+void GuestInterposition::set_rootfs(const std::string& rootfs) {
+    vdev_.set_rootfs_prefix(rootfs);
 }
 
 // ---- Thread-pointer guard for hook functions ------------------------
