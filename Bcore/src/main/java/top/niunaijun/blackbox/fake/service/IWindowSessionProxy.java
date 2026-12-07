@@ -64,6 +64,44 @@ public class IWindowSessionProxy extends BinderInvocationStub {
 
     @ProxyMethod("addToDisplayAsUser")
     public static class AddToDisplayAsUser extends AddToDisplay {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            rewriteForwardedUserId(args);
+            return super.hook(who, method, args);
+        }
+
+        /**
+         * Island/work-profile fix: on Android 16 addToDisplayAsUser is
+         * (window, attrs, viewVisibility, displayId, userId, ...) and on
+         * older releases (window, seq, attrs, viewVisibility, layerStackId,
+         * userId, ...); in both, the userId is the 3rd int after the
+         * LayoutParams. ViewRootImpl passes UserHandle.myUserId(), which the
+         * guest computes as its virtual user (0); the real WindowManager
+         * rejects the window when that user does not match the calling uid's
+         * user (BadTokenException "requested userId is not valid"). Rewrite
+         * it to the host user (see BlackBoxCore.toHostUserId). No-op in the
+         * primary profile.
+         */
+        private static void rewriteForwardedUserId(Object[] args) {
+            if (args == null) {
+                return;
+            }
+            int intCount = 0;
+            boolean afterAttrs = false;
+            for (int i = 0; i < args.length; i++) {
+                if (args[i] instanceof WindowManager.LayoutParams) {
+                    afterAttrs = true;
+                    continue;
+                }
+                if (afterAttrs && args[i] instanceof Integer) {
+                    intCount++;
+                    if (intCount == 3) {
+                        args[i] = BlackBoxCore.toHostUserId((Integer) args[i]);
+                        return;
+                    }
+                }
+            }
+        }
     }
 
     @ProxyMethod("relayout")
