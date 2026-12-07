@@ -492,8 +492,25 @@ Host phone (Android 16, kernel shared, no root, no flashing)
   ۹۴ چک، همه پاس. جزئیات در `docs/PHASE2-SIGSYS.md`؛ ایده‌های
   معماری VPhoneGaGa که اعمال شد (مدل کرنل فضای کاربر، سیستم
   فقط‌خواندنی مشترک + data جدا) و چیزهایی که کپی نشد (هیچ باینری/
-  کتابخانه/رام اختصاصی) همان‌جا ثبت شده. بوت init روی گوشی هنوز
-  اثبات نشده — تست بعدی کاربر معلوم می‌کند.
+  کتابخانه/رام اختصاصی) همان‌جا ثبت شده.
+  تست مجدد گوشی ۲۰۲۶-۱۲-۰۸ ۰۱:۳۲ تهران — با همان بیلد جدید
+  (run 47924616823) و باز همان مرگ SIGSYS بدون هیچ پسوند
+  `[traps: ...]`؛ یعنی هندلر روی گوشی هیچ callای را به دام
+  نینداخت، با اینکه host-test پاس می‌شود. فرض «بیلد قدیمی» رد
+  شد. دو علت محتمل: فیلتر seccomp این گوشی KILL برمی‌گرداند نه
+  TRAP (هندلر هیچ‌وقت نمی‌تواند اجرا شود)، یا مرگ بعد از exec
+  به selinux_setup/second_stage است (exec هندلرهای catchشده را
+  reset می‌کند). آزمایش قطعی فرستاده شد: probe حالا خودش
+  `mount()` می‌زند (rootfs نسخه m2.3-2) — ‏OK:45 یعنی هندلر روی
+  گوشی کار می‌کند، مرگ SIGSYS روی probe یعنی KILL. جزئیات در
+  `docs/PHASE2-SIGSYS.md`.
+  مشکل دوم در همان لاگ (فاز ۱): کرش bind سرویس ProxyService
+  (P1/P4) با NPE در `BActivityThread.handleBindApplication` چون
+  `getPackageInfo` برای پکیج مهمانِ ناشناخته null برمی‌گرداند؛
+  رفع شد با guard null در handleBindApplication و
+  createService/createJobService (bind ناموفق → رد bind به‌جای
+  کرش کل فرایند). بوت init روی گوشی هنوز اثبات نشده — تست بعدی
+  کاربر (probe با mount) شاخه‌ی بعدی را معلوم می‌کند.
 - M2.3 boot-to-launcher — معیار: system_server + Launcher3 روی
   Surface میزبان دیده می‌شود. [ ]
 - M2.4 guest app launch — معیار: یک APK سبک داخل مهمان نصب و اجرا
