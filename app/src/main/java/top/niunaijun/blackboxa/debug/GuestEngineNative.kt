@@ -18,7 +18,12 @@ import android.content.Context
  *
  * Native contract (guest_engine_jni.cpp):
  *   nativeBootGuest(rootfs, prog, args, timeoutSeconds) -> String
- *     "OK:<exit-code>"        guest ran and exited
+ *     "OK:<exit-code>"        guest ran and exited — the JNI layer
+ *                               may append " [traps: ...]" after it,
+ *                               so callers must parse the leading
+ *                               "OK:<code>" only (exact-match on the
+ *                               whole string misclassified OK:42 as
+ *                               an error on the 2026-12-08 phone test)
  *     "ERR:<phase>:<message>" loader / binder / run failure
  *     "ERR:RUN:timeout:<secs>" guest still running after <secs>s
  *                              (killed); for init this means it stayed
@@ -143,9 +148,17 @@ class RealGuestEngine(private val appContext: Context) : GuestEngine {
             "GUESTENGINE",
             "instance=$instanceId op=probe prog=$rootfs/system/bin/guestprobe timeout=15"
         )
-        val probe = runNative(rootfs, "$rootfs/system/bin/guestprobe", emptyArray(), 15)
-        when (probe) {
-            "OK:42" -> DebugLog.log(
+        // Result parsing must be robust to trailing fields: the JNI
+        // layer appends " [traps: ...]" to every result (see
+        // guest_engine_jni.cpp), so "OK:42 [traps: installed;]" is a
+        // PASS, not an error. The 2026-12-08 phone test (rootfs
+        // m2.4-1) proved the exact-match `when (probe)` below used to
+        // be wrong: the probe returned OK:42 and the flow classified
+        // it as ERROR and never ran guest-init. Parse only the
+        // leading "OK:<code>" and ignore anything after it.
+        val probeCode = Regex("^OK:(\\d+)").find(probe)?.groupValues?.get(1)?.toIntOrNull()
+        when (probeCode) {
+            42 -> DebugLog.log(
                 "GUESTENGINE",
                 "instance=$instanceId op=probe result=PASS detail=$probe " +
                     "meaning=guest property is 10 and rootfs redirect works"
@@ -155,12 +168,12 @@ class RealGuestEngine(private val appContext: Context) : GuestEngine {
             // — the SIGSYS trap handler is installed and emulating
             // mount() on this phone. On a KILL-filter device the
             // probe dies with SIGSYS instead (see PHASE2-SIGSYS.md).
-            "OK:45" -> DebugLog.log(
+            45 -> DebugLog.log(
                 "GUESTENGINE",
                 "instance=$instanceId op=probe result=PASS detail=$probe " +
                     "meaning=guest property is 10, rootfs redirect works, AND mount() survived via the SIGSYS trap handler"
             )
-            "OK:46" -> {
+            46 -> {
                 setPhase(instanceId, GuestEngine.BootPhase.FAILED)
                 DebugLog.log(
                     "GUESTENGINE",
@@ -172,7 +185,7 @@ class RealGuestEngine(private val appContext: Context) : GuestEngine {
                     "probe: mount() refused, trap handler did not emulate ($probe)"
                 )
             }
-            "OK:43" -> {
+            43 -> {
                 setPhase(instanceId, GuestEngine.BootPhase.FAILED)
                 DebugLog.log(
                     "GUESTENGINE",
@@ -184,7 +197,7 @@ class RealGuestEngine(private val appContext: Context) : GuestEngine {
                     "probe: guest property is not 10 ($probe)"
                 )
             }
-            "OK:44" -> {
+            44 -> {
                 setPhase(instanceId, GuestEngine.BootPhase.FAILED)
                 DebugLog.log(
                     "GUESTENGINE",
