@@ -481,6 +481,19 @@ Host phone (Android 16, kernel shared, no root, no flashing)
   شد، و دکمه‌ی تست دستی «Test AOSP guest boot» در Settings (probe
   اول، بعد init) پیاده شد. host-test حالا ۸۶ چک، همه پاس. اثبات
   روی گوشی هنوز نشده — تست کاربر با گوشی arm64 لازم است.
+  تست گوشی ۲۰۲۶-۱۲-۰۸ ۰۰:۵۴ تهران: probe قبول شد (exit 42) ولی
+  init بعد از ~۰٫۵ ثانیه با سیگنال ۳۱ (SIGSYS) کشته شد — فیلتر
+  seccomp میزبان (SECCOMP_RET_TRAP) یک syscall که init اندروید ۱۰
+  می‌زند (تقریباً حتماً mount اولِ first-stage) را رد می‌کند.
+  رفع شد: هندلر SIGSYS در `guestengine/native/syscall_trap.cpp`
+  که syscallهای مسدودشده را در فضای کاربر شبیه‌سازی می‌کند و
+  برمی‌گرداند (mount و بقیه → موفقیت جعلی، ناشناخته‌ها → ENOSYS)،
+  با لاگ هر syscall به دام‌افتاده در DebugLog؛ host-test حالا
+  ۹۴ چک، همه پاس. جزئیات در `docs/PHASE2-SIGSYS.md`؛ ایده‌های
+  معماری VPhoneGaGa که اعمال شد (مدل کرنل فضای کاربر، سیستم
+  فقط‌خواندنی مشترک + data جدا) و چیزهایی که کپی نشد (هیچ باینری/
+  کتابخانه/رام اختصاصی) همان‌جا ثبت شده. بوت init روی گوشی هنوز
+  اثبات نشده — تست بعدی کاربر معلوم می‌کند.
 - M2.3 boot-to-launcher — معیار: system_server + Launcher3 روی
   Surface میزبان دیده می‌شود. [ ]
 - M2.4 guest app launch — معیار: یک APK سبک داخل مهمان نصب و اجرا
