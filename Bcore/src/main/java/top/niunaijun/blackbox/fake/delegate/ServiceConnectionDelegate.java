@@ -74,7 +74,7 @@ public class ServiceConnectionDelegate extends IServiceConnection.Stub {
     @Override
     public boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
         if (Build.VERSION.SDK_INT >= 36 && code == IBinder.FIRST_CALL_TRANSACTION) {
-            data.enforceInterface(IServiceConnection.DESCRIPTOR);
+            data.enforceInterface("android.app.IServiceConnection");
             ComponentName name = data.readTypedObject(ComponentName.CREATOR);
             IBinder service = data.readStrongBinder();
             data.readStrongBinder(); // IBinderSession, not needed by the guest
