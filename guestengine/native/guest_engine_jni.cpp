@@ -22,6 +22,7 @@
 
 #include "binder.h"
 #include "elf_loader.h"
+#include "virt_devices.h"
 
 namespace {
 
@@ -80,25 +81,29 @@ Java_top_niunaijun_blackboxa_debug_GuestEngineNative_nativeBootGuest(
     }
     // BINDER phase: the virtual Binder + ServiceManager must be up
     // before guest init runs (init talks to servicemanager immediately).
-    // For now this only proves the router/channel construct; guest
-    // syscalls are not yet routed here (see README, next step).
+    // GuestInterposition owns the three binder domains (binder /
+    // hwbinder / vndbinder, each with a router + channel whose server
+    // thread runs in this process) and the property store seeded from
+    // the guest build.prop. It must stay alive for the whole guest
+    // run: every guest process forked below shares the one router
+    // through the channel. GOT hooks for images our loader relocated
+    // are installed here; images the guest linker maps at runtime are
+    // hooked by the run_program_hooked shim inside the child.
+    GuestInterposition interposition;
+    if (!interposition.init(rootfs_s + "/system/build.prop")) {
+        return env->NewStringUTF("ERR:BINDER:virtual binder setup failed");
+    }
     {
-        BinderRouter router;
-        BinderChannel channel;
-        if (!channel.ok()) {
-            return env->NewStringUTF("ERR:BINDER:socketpair failed");
-        }
-        channel.start(&router);
         Parcel ping;
         Parcel reply;
-        int32_t st = channel.transact(BinderRouter::kServiceManagerHandle,
-                                      0x5f504e47 /* '_PNG' */, ping, &reply);
-        channel.stop();
+        int32_t st = interposition.binder_router()->transact(
+            BinderRouter::kServiceManagerHandle, 0x5f504e47 /* '_PNG' */, ping, &reply);
         if (st != 0) {
             return env->NewStringUTF("ERR:BINDER:servicemanager ping failed");
         }
     }
-    int status = run_program(loaded, argv, envp);
+    install_interposition_hooks();
+    int status = run_program_hooked(loaded, argv, envp);
     if (status < 0) {
         return env->NewStringUTF("ERR:RUN:fork/wait failed");
     }
