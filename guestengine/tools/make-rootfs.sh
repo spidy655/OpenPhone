@@ -3,9 +3,9 @@
 # official AOSP 10 arm64 GSI (aosp_arm64-QP1A.190771.020).
 #
 # Usage:
-#   guestengine/tools/make-rootfs.sh [system.img] [guestprobe] [out.zip]
+#   guestengine/tools/make-rootfs.sh [system.img] [guestprobe] [out.zip] [guest-init]
 # Defaults: ~/workspace/openphone/aosp/gsi/system.img, /tmp/guestprobe,
-#   guest-rootfs.zip in the current directory.
+#   guest-rootfs.zip in the current directory, /tmp/guest-init.
 #
 # What it does (read-only on the image; debugfs never writes to it):
 #   1. Extracts /system/bin/init and reads its DT_NEEDED, then walks
@@ -116,7 +116,23 @@ else
     echo "probe: skipped (not found at $PROBE)"
 fi
 
+# ---- 4b. custom guest init (optional, M2.4) ---------------------------
+# The stock AOSP init cannot boot under the app seccomp KILL filter
+# (see docs/PHASE2-SIGSYS.md); this minimal guest-mode init replaces
+# it. Built with the NDK for aarch64-linux-android29, like the probe.
+INIT="${4:-/tmp/guest-init}"
+if [ -n "$INIT" ] && [ -f "$INIT" ]; then
+    cp "$INIT" "$ROOT/system/bin/guest-init"
+    chmod 755 "$ROOT/system/bin/guest-init"
+    echo "guest-init: $(stat -c%s "$INIT") bytes"
+else
+    echo "guest-init: skipped (not found at $INIT)"
+fi
+
 # ---- 5. zip + manifest -------------------------------------------------
+chmod 755 "$ROOT/system/bin/init" "$ROOT/system/bin/bootstrap/linker64" \
+          "$ROOT/system/bin/sh" "$ROOT/system/bin/toolbox" \
+          "$ROOT/system/bin/guestprobe" "$ROOT/system/bin/guest-init" 2>/dev/null || \
 chmod 755 "$ROOT/system/bin/init" "$ROOT/system/bin/bootstrap/linker64" \
           "$ROOT/system/bin/sh" "$ROOT/system/bin/toolbox"
 cd "$ROOT"
