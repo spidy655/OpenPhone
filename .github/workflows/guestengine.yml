@@ -1,0 +1,51 @@
+name: GuestEngine (M2.2)
+
+# Phase 2 guest engine checks: host ELF-loader + Binder test suite,
+# and arm64-android cross-compile of the native library.
+# Separate from the main "Build OpenPhone" workflow; that workflow
+# builds the Phase 1 APK and must stay green on its own.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'guestengine/**'
+      - '.github/workflows/guestengine.yml'
+
+jobs:
+  host-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build and run host test suite
+        run: |
+          cd guestengine/host-test
+          make clean
+          make test
+
+  arm64-cross:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Android NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'ndk;29.0.14206865'
+
+      - name: Cross-compile libguestengine.so (arm64, API 29)
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
+          cd guestengine
+          bash cross-check.sh
+
+      - name: Upload arm64 library
+        uses: actions/upload-artifact@v4
+        with:
+          name: libguestengine-arm64
+          path: /tmp/libguestengine-arm64.so
+          if-no-files-found: error
