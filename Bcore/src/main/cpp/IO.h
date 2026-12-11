@@ -29,6 +29,15 @@ public:
     static jobject redirectPath(JNIEnv *env, jobject path);
 
     static const char *redirectPath(const char *__path);
+
+    /*
+     * OpenPhone: exec-path translation. Unlike redirectPath (substring),
+     * this matches rule targets only as a whole path prefix at a '/'
+     * boundary, longest rule first, and resolves bare "su"/"busybox"
+     * through the /system/xbin/su rule. Returns __path itself when no
+     * rule applies, otherwise a malloc'd string the caller frees.
+     */
+    static const char *redirectExecPath(const char *__path);
 };
 
 

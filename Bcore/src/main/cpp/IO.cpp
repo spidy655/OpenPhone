@@ -101,6 +101,42 @@ jobject IO::redirectPath(JNIEnv *env, jobject path) {
     return BoxCore::redirectPathFile(env, path);
 }
 
+const char *IO::redirectExecPath(const char *__path) {
+    if (__path == nullptr || __path[0] == '\0') {
+        return __path;
+    }
+    /* Already-real paths inside the virtual root stay untouched. */
+    if (strstr(__path, "/blackbox/")) {
+        return __path;
+    }
+    const char *lookup = __path;
+    if (strcmp(__path, "su") == 0 || strcmp(__path, "busybox") == 0) {
+        lookup = "/system/xbin/su";
+    }
+    const RelocateInfo *best = nullptr;
+    size_t bestLen = 0;
+    for (auto &info : relocate_rule) {
+        size_t len = strlen(info.targetPath);
+        if (len <= bestLen) continue;
+        if (strncmp(lookup, info.targetPath, len) != 0) continue;
+        char next = lookup[len];
+        if (next != '\0' && next != '/') continue;
+        best = &info;
+        bestLen = len;
+    }
+    if (best == nullptr) {
+        return __path;
+    }
+    const char *suffix = lookup + bestLen;
+    size_t outLen = strlen(best->relocatePath) + strlen(suffix) + 1;
+    char *out = (char *) malloc(outLen);
+    if (out == nullptr) {
+        return __path;
+    }
+    snprintf(out, outLen, "%s%s", best->relocatePath, suffix);
+    return out;
+}
+
 void IO::addRule(const char *targetPath, const char *relocatePath) {
     IO::RelocateInfo info{};
     info.targetPath = targetPath;

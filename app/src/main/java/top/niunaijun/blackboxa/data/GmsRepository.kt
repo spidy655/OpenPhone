@@ -17,6 +17,10 @@ import java.util.zip.ZipFile
 
 class GmsRepository {
 
+    private companion object {
+        const val MAX_APK_BYTES = 400L * 1024 * 1024
+    }
+
 
     fun getGmsInstalledList(mInstalledLiveData: MutableLiveData<List<GmsBean>>) {
         val userList = arrayListOf<GmsBean>()
@@ -51,10 +55,12 @@ class GmsRepository {
 
     /**
      * User-supplied GApps import. OpenPhone never bundles Google binaries:
-     * the user picks their own APK files, each one is validated (known
-     * Google package, arm64-compatible native libs if any) and installed
-     * into the guest user as a system-style package. Play Integrity still
-     * fails in the virtual environment — that is stated in the UI.
+     * the user picks their own files — individual GApps APKs, or a whole
+     * GApps recovery zip (NikGapps / MindTheGapps style; NikGapps nests a
+     * zip per app, handled recursively). Every APK found is validated
+     * (known Google package, arm64-compatible native libs if any) and
+     * installed into the guest user. Play Integrity still fails in the
+     * virtual environment — that is stated in the UI.
      */
     fun importGApps(
         context: Context,
@@ -64,47 +70,47 @@ class GmsRepository {
     ) {
         var installed = 0
         var skipped = 0
-        val pm = context.packageManager
-        for (uri in uris) {
-            var tmp: File? = null
-            try {
-                tmp = File.createTempFile("gapps-import-", ".apk", context.cacheDir)
+        val candidates = mutableListOf<File>()
+        try {
+            for (uri in uris) {
                 val input = context.contentResolver.openInputStream(uri)
                 if (input == null) {
                     skipped++
                     continue
                 }
-                input.use { ins -> tmp.outputStream().use { out -> ins.copyTo(out) } }
-
-                val info = pm.getPackageArchiveInfo(tmp.absolutePath, 0)
-                val pkg = info?.packageName
-                if (pkg == null || !BlackBoxCore.get().isGooglePackage(pkg)) {
-                    DebugLog.log("GMS_IMPORT", "user=$userID skipped=not-google-package pkg=$pkg")
-                    skipped++
-                    continue
+                val picked = File.createTempFile("gapps-picked-", ".bin", context.cacheDir)
+                try {
+                    input.use { ins -> picked.outputStream().use { ins.copyTo(it) } }
+                    collectApks(context, picked, uri.lastPathSegment ?: "import", 0, candidates)
+                } finally {
+                    picked.delete()
                 }
-                if (!isArm64Compatible(tmp)) {
-                    DebugLog.log("GMS_IMPORT", "user=$userID skipped=abi pkg=$pkg")
-                    skipped++
-                    continue
-                }
-                val result = BlackBoxCore.get().installPackageAsUser(tmp, userID)
-                if (result.success) {
-                    installed++
-                    DebugLog.log("GMS_IMPORT", "user=$userID installed pkg=$pkg")
-                } else {
-                    skipped++
-                    DebugLog.log(
-                        "GMS_IMPORT",
-                        "user=$userID failed pkg=$pkg msg=${result.msg}"
-                    )
-                }
-            } catch (e: Exception) {
-                skipped++
-                DebugLog.log("GMS_IMPORT", "user=$userID error=${e.javaClass.simpleName}: ${e.message}")
-            } finally {
-                tmp?.delete()
             }
+            // Install framework/services before the store so first-run
+            // checks inside the guest see a coherent set.
+            val ordered = candidates.sortedBy { apk ->
+                when (context.packageManager.getPackageArchiveInfo(apk.absolutePath, 0)?.packageName) {
+                    "com.google.android.gsf" -> 0
+                    "com.google.android.gms" -> 1
+                    "com.android.vending" -> 2
+                    else -> 3
+                }
+            }
+            val seen = mutableSetOf<String>()
+            for (apk in ordered) {
+                val pkg = context.packageManager
+                    .getPackageArchiveInfo(apk.absolutePath, 0)?.packageName
+                if (pkg != null && !seen.add(pkg)) {
+                    DebugLog.log("GMS_IMPORT", "user=$userID skipped=duplicate pkg=$pkg")
+                    skipped++
+                    continue
+                }
+                if (installCandidate(context, userID, apk)) installed++ else skipped++
+            }
+        } catch (e: Exception) {
+            DebugLog.log("GMS_IMPORT", "user=$userID error=${e.javaClass.simpleName}: ${e.message}")
+        } finally {
+            candidates.forEach { it.delete() }
         }
         val success = installed > 0
         val msg = getString(
@@ -114,6 +120,108 @@ class GmsRepository {
         )
         DebugLog.log("GMS_IMPORT", "user=$userID done installed=$installed skipped=$skipped")
         mUpdateInstalledLiveData.postValue(GmsInstallBean(userID, success, msg))
+    }
+
+    /**
+     * Reads one picked file: an APK is taken as-is; a zip is walked for
+     * .apk entries (priv-app/app paths in GApps zips), recursing into
+     * nested zips (NikGapps AppSet/*.zip). Extracted APKs go to temp
+     * files with generated names — entry names are never used as paths.
+     * Everything streams through temp files; a 200 MB NikGapps zip is
+     * never held in memory.
+     */
+    private fun collectApks(
+        context: Context,
+        file: File,
+        sourceName: String,
+        depth: Int,
+        out: MutableList<File>
+    ) {
+        val zip = try {
+            ZipFile(file)
+        } catch (e: Exception) {
+            null
+        }
+        if (zip == null) {
+            val tmp = File.createTempFile("gapps-import-", ".apk", context.cacheDir)
+            file.copyTo(tmp, overwrite = true)
+            out.add(tmp)
+            return
+        }
+        zip.use {
+            val names = zip.entries().toList().map { it.name }
+            val apkEntries = names.count { it.endsWith(".apk", ignoreCase = true) }
+            // An APK is itself a zip; tell them apart by
+            // AndroidManifest.xml at the root (APK) vs priv-app/app
+            // entries (GApps zip).
+            if ("AndroidManifest.xml" in names && apkEntries == 0) {
+                val tmp = File.createTempFile("gapps-import-", ".apk", context.cacheDir)
+                file.copyTo(tmp, overwrite = true)
+                out.add(tmp)
+                return
+            }
+            DebugLog.log("GMS_IMPORT", "zip=$sourceName depth=$depth apkEntries=$apkEntries")
+            for (entry in zip.entries()) {
+                val name = entry.name
+                when {
+                    entry.isDirectory -> Unit
+                    name.endsWith(".apk", ignoreCase = true) -> {
+                        if (entry.size > MAX_APK_BYTES) {
+                            DebugLog.log("GMS_IMPORT", "skipped=too-large entry=$name")
+                        } else {
+                            val tmp = File.createTempFile(
+                                "gapps-import-", ".apk", context.cacheDir
+                            )
+                            zip.getInputStream(entry).use { ins ->
+                                tmp.outputStream().use { ins.copyTo(it) }
+                            }
+                            out.add(tmp)
+                        }
+                    }
+                    name.endsWith(".zip", ignoreCase = true) && depth < 3 -> {
+                        val nested = File.createTempFile(
+                            "gapps-nested-", ".zip", context.cacheDir
+                        )
+                        try {
+                            zip.getInputStream(entry).use { ins ->
+                                nested.outputStream().use { ins.copyTo(it) }
+                            }
+                            collectApks(context, nested, name, depth + 1, out)
+                        } finally {
+                            nested.delete()
+                        }
+                    }
+                    name.endsWith(".tar.lz", ignoreCase = true) ||
+                        name.endsWith(".tar", ignoreCase = true) ||
+                        name.endsWith(".tgz", ignoreCase = true) ->
+                        DebugLog.log(
+                            "GMS_IMPORT",
+                            "skipped=tar-archive entry=$name (OpenGApps tar.lz not supported; use NikGapps/MindTheGapps zip)"
+                        )
+                }
+            }
+        }
+    }
+
+    private fun installCandidate(context: Context, userID: Int, apk: File): Boolean {
+        val pm = context.packageManager
+        val pkg = pm.getPackageArchiveInfo(apk.absolutePath, 0)?.packageName
+        if (pkg == null || !BlackBoxCore.get().isGooglePackage(pkg)) {
+            DebugLog.log("GMS_IMPORT", "user=$userID skipped=not-google-package pkg=$pkg")
+            return false
+        }
+        if (!isArm64Compatible(apk)) {
+            DebugLog.log("GMS_IMPORT", "user=$userID skipped=abi pkg=$pkg")
+            return false
+        }
+        val result = BlackBoxCore.get().installPackageAsUser(apk, userID)
+        return if (result.success) {
+            DebugLog.log("GMS_IMPORT", "user=$userID installed pkg=$pkg")
+            true
+        } else {
+            DebugLog.log("GMS_IMPORT", "user=$userID failed pkg=$pkg msg=${result.msg}")
+            false
+        }
     }
 
     /** No native libs, or arm64-v8a libs present, counts as compatible. */

@@ -13,6 +13,7 @@
 #include <Hook/BinderHook.h>
 #include <Hook/DexFileHook.h>
 #include <Hook/RuntimeHook.h>
+#include <Hook/ExecHook.h>
 #include "Utils/HexDump.h"
 #include "hidden_api.h"
 
@@ -77,6 +78,7 @@ void nativeHook(JNIEnv *env) {
     VMClassLoaderHook::init(env);
 
     BinderHook::init(env);
+    ExecHook::init(env);
     DexFileHook::init(env);
 }
 

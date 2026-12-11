@@ -1,5 +1,6 @@
 package top.niunaijun.blackbox.core;
 
+import android.system.Os;
 import android.util.Log;
 
 import java.io.BufferedReader;
@@ -139,24 +140,50 @@ public class GuestRoot {
         return new File(BEnvironment.getVirtualRoot(), "rootbin");
     }
 
+    /**
+     * The native su helper shipped in the APK as libopenphonesu.so and
+     * extracted to nativeLibraryDir — the one place an app may exec its
+     * own binaries from on modern Android. Null when not present.
+     */
+    public static File nativeSuFile() {
+        try {
+            String dir = BlackBoxCore.getContext().getApplicationInfo().nativeLibraryDir;
+            if (dir != null) {
+                File f = new File(dir, "libopenphonesu.so");
+                if (f.exists()) {
+                    return f;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    /** Path guest su paths resolve to (native helper when available). */
     public static File suFile() {
-        return new File(rootBinDir(), "su");
+        File nativeSu = nativeSuFile();
+        return nativeSu != null ? nativeSu : new File(rootBinDir(), "su");
     }
 
     /**
-     * Writes (or refreshes) the virtual su shell script and returns its
-     * directory. The script runs as the host app uid — like every guest
-     * process — which is exactly why it can reach the whole virtual space:
-     * guest files live under OpenPhone's own data dir. It translates
-     * guest-absolute paths (/data/data/..., /data/app/..., /data/adb, ...)
-     * to the virtual root before evaluating commands, answers id/whoami as
-     * virtual root, and never touches host paths outside the virtual root
-     * for translated prefixes.
+     * Makes the virtual su reachable: rootbin/su and rootbin/busybox
+     * symlinks to the native helper (so PATH lookup and /system/xbin/su
+     * redirects land on an exec-able binary), falling back to the old
+     * shell script only when the native helper is missing. The su runs
+     * as the host app uid — like every guest process — which is exactly
+     * why it can reach the whole virtual space and nothing outside
+     * OpenPhone's virtual root for translated prefixes.
      */
     public static File ensureSu() {
         File dir = rootBinDir();
         FileUtils.mkdirs(dir);
-        File su = suFile();
+        File nativeSu = nativeSuFile();
+        if (nativeSu != null) {
+            linkSu(new File(dir, "su"), nativeSu);
+            linkSu(new File(dir, "busybox"), nativeSu);
+            return dir;
+        }
+        File su = new File(dir, "su");
         String vroot = BEnvironment.getVirtualRoot().getAbsolutePath();
         String script = suScript(vroot);
         try {
@@ -172,6 +199,24 @@ public class GuestRoot {
             Log.w(TAG, "ensureSu failed: " + e.getMessage());
         }
         return dir;
+    }
+
+    private static void linkSu(File link, File target) {
+        try {
+            String current = null;
+            try {
+                current = Os.readlink(link.getAbsolutePath());
+            } catch (Exception ignored) {
+            }
+            if (target.getAbsolutePath().equals(current)) {
+                return;
+            }
+            //noinspection ResultOfMethodCallIgnored
+            link.delete();
+            Os.symlink(target.getAbsolutePath(), link.getAbsolutePath());
+        } catch (Exception e) {
+            Log.w(TAG, "linkSu " + link + " failed: " + e.getMessage());
+        }
     }
 
     private static String suScript(String vroot) {

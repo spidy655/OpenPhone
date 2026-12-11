@@ -185,7 +185,7 @@ public class IOCore {
 
     /**
      * Root ON for this app: virtual root inside the guest space only.
-     * su paths resolve to the OpenPhone virtual su script, rootbin goes
+     * su paths resolve to the OpenPhone native virtual su, rootbin goes
      * first on PATH so Runtime.exec("su") finds it, and the virtual /data
      * tree opens up (other guest apps' data, installed guest APKs in
      * /data/app, virtual /data/adb). Nothing here points at host paths
@@ -215,6 +215,11 @@ public class IOCore {
             android.system.Os.setenv("PATH",
                     rootBin.getAbsolutePath() + (path == null ? "" : ":" + path), true);
             android.system.Os.setenv("OPENPHONE_GUEST_USER", String.valueOf(guestUserId), true);
+            android.system.Os.setenv("OPENPHONE_VROOT", vroot.getAbsolutePath(), true);
+            android.system.Os.setenv("OPENPHONE_GUEST_PKG", packageName, true);
+            android.system.Os.setenv("OPENPHONE_DEBUG_LOG",
+                    new File(BlackBoxCore.getContext().getFilesDir(),
+                            "openphone-debug.log").getAbsolutePath(), true);
         } catch (Exception e) {
             e.printStackTrace();
         }

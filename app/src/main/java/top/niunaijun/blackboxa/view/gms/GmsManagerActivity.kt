@@ -43,6 +43,26 @@ class GmsManagerActivity : LoadingActivity() {
         initViewModel()
 
         initRecyclerView()
+        viewBinding.importGappsButton.setOnClickListener { chooseImportUser() }
+    }
+
+    /** Visible import entry point (long-press on a user also works). */
+    private fun chooseImportUser() {
+        val items = mAdapter.getItems()
+        if (items.isNullOrEmpty()) {
+            importGApps(0)
+            return
+        }
+        if (items.size == 1) {
+            importGApps(items[0].userID)
+            return
+        }
+        MaterialDialog(this).show {
+            title(R.string.gms_import_choose_user)
+            listItems(items = items.map { it.userName }) { _, index, _ ->
+                importGApps(items[index].userID)
+            }
+        }
     }
 
     private fun initViewModel() {
@@ -128,7 +148,7 @@ class GmsManagerActivity : LoadingActivity() {
     }
 
     /**
-     * User-supplied GApps import (long-press a user). OpenPhone does not
+     * User-supplied GApps import (button or long-press a user). OpenPhone does not
      * bundle Google binaries; only APKs the user picks are installed, and
      * only known Google packages are accepted (see GmsRepository).
      */
@@ -138,7 +158,14 @@ class GmsManagerActivity : LoadingActivity() {
             message(R.string.gms_import_hint)
             positiveButton(R.string.done){
                 importUserID = userID
-                importLauncher.launch(arrayOf("application/vnd.android.package-archive"))
+                importLauncher.launch(
+                    arrayOf(
+                        "application/zip",
+                        "application/x-zip-compressed",
+                        "application/vnd.android.package-archive",
+                        "application/octet-stream"
+                    )
+                )
             }
             negativeButton(R.string.cancel)
         }

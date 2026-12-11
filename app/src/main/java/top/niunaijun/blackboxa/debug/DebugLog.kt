@@ -40,7 +40,19 @@ object DebugLog {
         logFile = f
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-            log("CRASH", "thread=${thread.name} error=${error.javaClass.simpleName}: ${error.message}")
+            // Name the guest app that crashed (this handler is installed
+            // in guest processes too), so a report like "MT Manager
+            // crashed" is identifiable in the exported log.
+            val pkg = try {
+                top.niunaijun.blackbox.app.BActivityThread.getAppPackageName()
+            } catch (e: Exception) {
+                null
+            } ?: context.packageName
+            log(
+                "CRASH",
+                "pkg=$pkg process=${android.app.Application.getProcessName()} " +
+                    "thread=${thread.name} error=${error.javaClass.simpleName}: ${error.message}"
+            )
             log("CRASH_STACK", error.stackTraceToString().replace('\n', ' ').take(4000))
             prev?.uncaughtException(thread, error)
         }

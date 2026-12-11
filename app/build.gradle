@@ -64,6 +64,9 @@ android {
     }
     packaging {
         jniLibs {
+            // Extract native libs (incl. libopenphonesu.so, the virtual
+            // su helper) to nativeLibraryDir so they can be exec'd.
+            useLegacyPackaging = true
             excludes.add("**/libandroidx.graphics.path.so")
         }
         resources {

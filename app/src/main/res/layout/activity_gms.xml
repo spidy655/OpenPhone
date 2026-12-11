@@ -12,11 +12,19 @@
             android:layout_height="wrap_content"
             app:layout_constraintTop_toTopOf="parent" />
 
+    <Button
+            android:id="@+id/import_gapps_button"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_margin="16dp"
+            android:text="@string/gms_import_button"
+            app:layout_constraintTop_toBottomOf="@id/toolbar_layout" />
+
     <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/recyclerView"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/toolbar_layout" />
+            app:layout_constraintTop_toBottomOf="@id/import_gapps_button" />
 
 </androidx.constraintlayout.widget.ConstraintLayout>
