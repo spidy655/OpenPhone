@@ -67,7 +67,7 @@
     <string name="gms_import">Import GApps</string>
     <string name="gms_import_button">Import GApps (NikGapps zip or APKs)</string>
     <string name="gms_import_choose_user">Import into which guest user?</string>
-    <string name="gms_import_hint">Pick a GApps zip (NikGapps or MindTheGapps) or individual GApps APK files (Google Play services, Google Services Framework, Play Store) to import into the guest user. APKs inside the zip are extracted and installed as SYSTEM apps (priv-app) inside OpenPhone's virtual space only — your phone itself is not modified. OpenPhone does not bundle Google binaries; only APKs you pick are installed, and only known Google packages are accepted. Sign in with a separate account. Play Integrity will still fail in the virtual environment.</string>
+    <string name="gms_import_hint">Pick a GApps zip (NikGapps or MindTheGapps) or individual GApps APK files (Google Play services, Google Services Framework, Play Store) to import into the guest user. APKs inside the zip are extracted and installed as SYSTEM apps (priv-app) inside the OpenPhone virtual space only — your phone itself is not modified. OpenPhone does not bundle Google binaries; only APKs you pick are installed, and only known Google packages are accepted. Sign in with a separate account. Play Integrity will still fail in the virtual environment.</string>
     <string name="gms_import_done">GMS import: %1$s installed, %2$s skipped. Restart guest apps.</string>
     <string name="gms_import_fail">GMS import failed: %1$s</string>
     <string name="disable_gms">Disable Service</string>
