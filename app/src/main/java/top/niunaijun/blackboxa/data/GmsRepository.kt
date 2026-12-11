@@ -107,7 +107,11 @@ class GmsRepository {
             }
         }
         val success = installed > 0
-        val msg = getString(R.string.gms_import_done, installed, skipped)
+        val msg = getString(
+            R.string.gms_import_done,
+            installed.toString(),
+            skipped.toString()
+        )
         DebugLog.log("GMS_IMPORT", "user=$userID done installed=$installed skipped=$skipped")
         mUpdateInstalledLiveData.postValue(GmsInstallBean(userID, success, msg))
     }

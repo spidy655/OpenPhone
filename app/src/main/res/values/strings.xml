@@ -66,7 +66,7 @@
     <string name="enable_gms_hint">Opening Google services can make youtube and other software that strongly rely on Google play services run normally.\n\nGoogle services are cloned from the Google apps already on this phone into the guest space (nothing is downloaded or bundled with OpenPhone). Sign in with a separate Google account, not your main one. Play Integrity will still fail inside the virtual environment, so apps that require it (some banking/payment apps) will not work. Restart guest apps after enabling.</string>
     <string name="gms_import">Import GApps APKs</string>
     <string name="gms_import_hint">Long-press a user to import your own GApps APK files (for example Google Play services, Google Services Framework, Play Store) into that guest user. OpenPhone does not bundle Google binaries; only APKs you pick are installed, and only known Google packages are accepted. Sign in with a separate account. Play Integrity will still fail in the virtual environment.</string>
-    <string name="gms_import_done">GMS import: %1$d installed, %2$d skipped. Restart guest apps.</string>
+    <string name="gms_import_done">GMS import: %1$s installed, %2$s skipped. Restart guest apps.</string>
     <string name="gms_import_fail">GMS import failed: %1$s</string>
     <string name="disable_gms">Disable Service</string>
     <string name="disable_gms_hint">Clear the current Google service environment? Google service data will be cleared.</string>
