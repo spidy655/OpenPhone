@@ -214,9 +214,9 @@ class GmsRepository {
             DebugLog.log("GMS_IMPORT", "user=$userID skipped=abi pkg=$pkg")
             return false
         }
-        val result = BlackBoxCore.get().installPackageAsUser(apk, userID)
+        val result = BlackBoxCore.get().installPackageAsSystem(apk, userID)
         return if (result.success) {
-            DebugLog.log("GMS_IMPORT", "user=$userID installed pkg=$pkg")
+            DebugLog.log("GMS_IMPORT", "user=$userID installed pkg=$pkg system=true privApp=system/priv-app/$pkg/base.apk")
             true
         } else {
             DebugLog.log("GMS_IMPORT", "user=$userID failed pkg=$pkg msg=${result.msg}")

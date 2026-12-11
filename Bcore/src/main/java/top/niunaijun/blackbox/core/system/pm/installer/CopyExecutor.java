@@ -16,14 +16,31 @@ public class CopyExecutor implements Executor {
     @Override
     public int exec(BPackageSettings ps, InstallOption option, int userId) {
         try {
-            if (!option.isFlag(InstallOption.FLAG_SYSTEM)) {
+            if (option.isFlag(InstallOption.FLAG_VIRTUAL_SYSTEM)) {
+                NativeUtils.copyNativeLib(new File(ps.pkg.baseCodePath), BEnvironment.getPrivAppLibDir(ps.pkg.packageName));
+            } else if (!option.isFlag(InstallOption.FLAG_SYSTEM)) {
                 NativeUtils.copyNativeLib(new File(ps.pkg.baseCodePath), BEnvironment.getAppLibDir(ps.pkg.packageName));
             }
         } catch (Exception e) {
             e.printStackTrace();
             return -1;
         }
-        if (option.isFlag(InstallOption.FLAG_STORAGE)) {
+        if (option.isFlag(InstallOption.FLAG_VIRTUAL_SYSTEM)) {
+            // System app inside the virtual space: APK lives in the
+            // virtual priv-app area, outside guest data, so clear-data
+            // and uninstalling guest user apps never touch it.
+            File origFile = new File(ps.pkg.baseCodePath);
+            File newFile = BEnvironment.getPrivAppBaseApk(ps.pkg.packageName);
+            try {
+                FileUtils.mkdirs(newFile.getParentFile());
+                FileUtils.copyFile(origFile, newFile);
+                newFile.setReadOnly();
+                ps.pkg.baseCodePath = newFile.getAbsolutePath();
+            } catch (IOException e) {
+                e.printStackTrace();
+                return -1;
+            }
+        } else if (option.isFlag(InstallOption.FLAG_STORAGE)) {
             
             File origFile = new File(ps.pkg.baseCodePath);
             File newFile = BEnvironment.getBaseApkDir(ps.pkg.packageName);

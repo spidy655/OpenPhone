@@ -1186,6 +1186,17 @@ public class BlackBoxCore extends ClientConfiguration {
         return getBPackageManager().installPackageAsUser(apk.getAbsolutePath(), InstallOption.installByStorage(), userId);
     }
 
+    /**
+     * OpenPhone: install an APK as a SYSTEM (priv-app) package inside
+     * the virtual space only (virtual /system/priv-app, FLAG_SYSTEM,
+     * privileged permissions granted). The host phone is untouched.
+     * Used for user-imported GApps (NikGapps zip).
+     */
+    public InstallResult installPackageAsSystem(File apk, int userId) {
+        return getBPackageManager().installPackageAsUser(
+                apk.getAbsolutePath(), InstallOption.installByVirtualSystem(), userId);
+    }
+
     public InstallResult installPackageAsUser(Uri apk, int userId) {
         
         return getBPackageManager().installPackageAsUser(apk.toString(), InstallOption.installByStorage().makeUriFile(), userId);

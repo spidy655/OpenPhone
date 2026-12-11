@@ -127,6 +127,23 @@ public class BEnvironment {
         return new File(getDataDir(packageName, userId), "databases");
     }
 
+    /** Virtual /system/priv-app inside the guest space (OpenPhone). */
+    public static File getPrivAppRootDir() {
+        return new File(sVirtualRoot, "system/priv-app");
+    }
+
+    public static File getPrivAppDir(String packageName) {
+        return new File(getPrivAppRootDir(), packageName);
+    }
+
+    public static File getPrivAppBaseApk(String packageName) {
+        return new File(getPrivAppDir(packageName), "base.apk");
+    }
+
+    public static File getPrivAppLibDir(String packageName) {
+        return new File(getPrivAppDir(packageName), "lib");
+    }
+
     public static File getAppRootDir() {
         return getAppDir("");
     }

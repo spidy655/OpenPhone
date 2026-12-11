@@ -8,6 +8,16 @@ public class InstallOption implements Parcelable {
     public static final int FLAG_SYSTEM = 1;
     public static final int FLAG_STORAGE = 1 << 1;
 
+    /**
+     * OpenPhone: install as a SYSTEM (priv-app) package inside the
+     * virtual space only — APK stored under <virtualRoot>/system/priv-app,
+     * ApplicationInfo carries FLAG_SYSTEM + privileged private flag,
+     * requested permissions granted. Used for user-imported GApps
+     * (NikGapps zip). Unlike FLAG_SYSTEM this does not clone from the
+     * host phone; the host is untouched.
+     */
+    public static final int FLAG_VIRTUAL_SYSTEM = 1 << 2;
+
     public static final int FLAG_URI_FILE = 1 << 3;
 
     public int flags = 0;
@@ -15,6 +25,12 @@ public class InstallOption implements Parcelable {
     public static InstallOption installBySystem() {
         InstallOption installOption = new InstallOption();
         installOption.flags = installOption.flags | FLAG_SYSTEM;
+        return installOption;
+    }
+
+    public static InstallOption installByVirtualSystem() {
+        InstallOption installOption = new InstallOption();
+        installOption.flags = installOption.flags | FLAG_VIRTUAL_SYSTEM;
         return installOption;
     }
 

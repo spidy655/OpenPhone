@@ -181,6 +181,13 @@ public class PackageManagerCompat {
                 for (int i = 0; i < N; i++) {
                     final String perm = p.requestedPermissions.get(i);
                     pi.requestedPermissions[i] = perm;
+                    if (p.installOption.isFlag(InstallOption.FLAG_VIRTUAL_SYSTEM)) {
+                        // privapp-permissions equivalent inside the guest:
+                        // a virtual system app gets its requested
+                        // permissions granted.
+                        pi.requestedPermissionsFlags[i] |=
+                                PackageInfo.REQUESTED_PERMISSION_GRANTED;
+                    }
                     
 
 
@@ -298,7 +305,17 @@ public class PackageManagerCompat {
             ai.metaData = p.mAppMetaData;
         }
         ai.dataDir = BEnvironment.getDataDir(ai.packageName, userId).getAbsolutePath();
-        if (!p.installOption.isFlag(InstallOption.FLAG_SYSTEM)) {
+        if (p.installOption.isFlag(InstallOption.FLAG_VIRTUAL_SYSTEM)) {
+            // System (priv-app) package inside the virtual space:
+            // guest apps see FLAG_SYSTEM and isPrivilegedApp() true.
+            ai.flags |= ApplicationInfo.FLAG_SYSTEM;
+            ai.nativeLibraryDir = BEnvironment.getPrivAppLibDir(ai.packageName).getAbsolutePath();
+            try {
+                java.lang.reflect.Field pf = ApplicationInfo.class.getField("privateFlags");
+                pf.setInt(ai, pf.getInt(ai) | (1 << 3)); // PRIVATE_FLAG_PRIVILEGED
+            } catch (Throwable ignored) {
+            }
+        } else if (!p.installOption.isFlag(InstallOption.FLAG_SYSTEM)) {
             ai.nativeLibraryDir = BEnvironment.getAppLibDir(ai.packageName).getAbsolutePath();
         }
         ai.processName = BPackageManagerService.fixProcessName(p.packageName, ai.packageName);

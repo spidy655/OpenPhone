@@ -134,11 +134,13 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             int flags = MethodParameterUtils.toInt(args[1]);
             
             
-            if ("com.android.vending".equals(packageName)) {
+            PackageInfo packageInfo = BlackBoxCore.getBPackageManager().getPackageInfo(packageName, flags, BlackBoxCore.getUserId());
+            if (packageInfo == null && "com.android.vending".equals(packageName)) {
+                // Only fake the Play Store when the real one is not
+                // installed in the guest (e.g. imported NikGapps system
+                // app must be visible as itself).
                 return createFakeGooglePlayServicesPackageInfo();
             }
-            
-            PackageInfo packageInfo = BlackBoxCore.getBPackageManager().getPackageInfo(packageName, flags, BlackBoxCore.getUserId());
             if (packageInfo != null) {
                 
                 if (packageInfo.requestedPermissions != null && packageInfo.requestedPermissionsFlags != null) {
@@ -414,6 +416,17 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             String permission = (String) args[0];
             String packageName = (String) args[1];
+
+            // Virtual system (priv-app) packages inside the guest —
+            // e.g. imported GApps — hold their privileged permissions.
+            try {
+                android.content.pm.ApplicationInfo ai = BlackBoxCore.getBPackageManager()
+                        .getApplicationInfo(packageName, 0, BlackBoxCore.getUserId());
+                if (ai != null && (ai.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0) {
+                    return PackageManager.PERMISSION_GRANTED;
+                }
+            } catch (Throwable ignored) {
+            }
             
             
             if (isAudioPermission(permission)) {
