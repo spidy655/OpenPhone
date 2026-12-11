@@ -141,8 +141,19 @@ public class IOCore {
                 blackRule.add("/sdcard/Pictures");
                 blackRule.add(String.format("/storage/emulated/%d/Pictures", systemUserId));
             }
-            if (BlackBoxCore.get().isHideRoot()) {
+            // Per-app guest root (OpenPhone): default OFF.
+            // OFF = root completely absent for this app: every su/Magisk
+            // path is hidden, whatever the old global hide-root setting
+            // said. ON = virtual root inside the guest space only (see
+            // GuestRoot): su is visible and executable, and the virtual
+            // /data tree (other guest apps, /data/app, /data/adb) opens up.
+            int guestUserId = BlackBoxCore.getUserId();
+            if (GuestRoot.isEnabled(guestUserId, packageName)) {
+                guestRoot(rule, guestUserId, packageName);
+            } else {
                 hideRoot(rule);
+                GuestRoot.logEvent("SU_DENY",
+                        "package=" + packageName + " user=" + guestUserId + " root=off su=hidden");
             }
             proc(rule);
         } catch (Exception e) {
@@ -157,17 +168,59 @@ public class IOCore {
         NativeCore.enableIO();
     }
 
+    /**
+     * Root OFF for this app: redirect every known su/Magisk location to a
+     * non-existent "-fake" sibling so existence checks, listings and exec
+     * all fail exactly like on a normal unrooted phone. No su is added to
+     * PATH and no root property is faked.
+     */
     private void hideRoot(Map<String, String> rule) {
-        rule.put("/system/app/Superuser.apk", "/system/app/Superuser.apk-fake");
-        rule.put("/sbin/su", "/sbin/su-fake");
-        rule.put("/system/bin/su", "/system/bin/su-fake");
-        rule.put("/system/xbin/su", "/system/xbin/su-fake");
-        rule.put("/data/local/xbin/su", "/data/local/xbin/su-fake");
-        rule.put("/data/local/bin/su", "/data/local/bin/su-fake");
-        rule.put("/system/sd/xbin/su", "/system/sd/xbin/su-fake");
-        rule.put("/system/bin/failsafe/su", "/system/bin/failsafe/su-fake");
-        rule.put("/data/local/su", "/data/local/su-fake");
-        rule.put("/su/bin/su", "/su/bin/su-fake");
+        for (String path : GuestRoot.SU_PATHS) {
+            rule.put(path, path + "-fake");
+        }
+        for (String path : GuestRoot.ROOT_ARTIFACT_PATHS) {
+            rule.put(path, path + "-fake");
+        }
+    }
+
+    /**
+     * Root ON for this app: virtual root inside the guest space only.
+     * su paths resolve to the OpenPhone virtual su script, rootbin goes
+     * first on PATH so Runtime.exec("su") finds it, and the virtual /data
+     * tree opens up (other guest apps' data, installed guest APKs in
+     * /data/app, virtual /data/adb). Nothing here points at host paths
+     * outside the virtual root.
+     */
+    private void guestRoot(Map<String, String> rule, int guestUserId, String packageName) {
+        File rootBin = GuestRoot.ensureSu();
+        String su = GuestRoot.suFile().getAbsolutePath();
+        for (String path : GuestRoot.SU_PATHS) {
+            rule.put(path, su);
+        }
+        File vroot = BEnvironment.getVirtualRoot();
+        File adb = new File(vroot, "data/adb");
+        FileUtils.mkdirs(adb);
+        // Broad virtual-/data rules. They are inserted after the per-app
+        // rules above, and the Java redirect trie now prefers the longest
+        // prefix, so /data/data/<own pkg> still resolves to the app's own
+        // data dir exactly as before.
+        rule.put("/data/data", BEnvironment.getUserDir(guestUserId).getAbsolutePath());
+        rule.put("/data/user/0", BEnvironment.getUserDir(guestUserId).getAbsolutePath());
+        rule.put("/data/user_de/0",
+                new File(vroot, "data/user_de/" + guestUserId).getAbsolutePath());
+        rule.put("/data/app", BEnvironment.getAppRootDir().getAbsolutePath());
+        rule.put("/data/adb", adb.getAbsolutePath());
+        try {
+            String path = android.system.Os.getenv("PATH");
+            android.system.Os.setenv("PATH",
+                    rootBin.getAbsolutePath() + (path == null ? "" : ":" + path), true);
+            android.system.Os.setenv("OPENPHONE_GUEST_USER", String.valueOf(guestUserId), true);
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+        GuestRoot.logEvent("SU_GRANT",
+                "package=" + packageName + " user=" + guestUserId
+                        + " root=on su=" + su + " scope=guest-space-only");
     }
 
     private void proc(Map<String, String> rule) {

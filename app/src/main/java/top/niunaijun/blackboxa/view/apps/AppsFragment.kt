@@ -18,7 +18,9 @@ import androidx.recyclerview.widget.RecyclerView
 import cbfg.rvadapter.RVAdapter
 import com.afollestad.materialdialogs.MaterialDialog
 import top.niunaijun.blackbox.BlackBoxCore
+import top.niunaijun.blackbox.core.GuestRoot
 import top.niunaijun.blackboxa.R
+import top.niunaijun.blackboxa.debug.DebugLog
 import top.niunaijun.blackboxa.bean.AppInfo
 import top.niunaijun.blackboxa.databinding.FragmentAppsBinding
 import top.niunaijun.blackboxa.util.InjectionUtil
@@ -337,6 +339,8 @@ class AppsFragment : Fragment() {
                 try {
                     popupMenu = PopupMenu(requireContext(),view).also {
                         it.inflate(R.menu.app_menu)
+                        it.menu.findItem(R.id.app_root)?.isChecked =
+                            GuestRoot.isEnabled(userID, data.packageName)
                         it.setOnMenuItemClickListener { item ->
                             try {
                                 when (item.itemId) {
@@ -358,6 +362,10 @@ class AppsFragment : Fragment() {
 
                                     R.id.app_shortcut -> {
                                         ShortcutUtil.createShortcut(requireContext(), userID, data)
+                                    }
+
+                                    R.id.app_root -> {
+                                        toggleAppRoot(data)
                                     }
                                 }
                                 return@setOnMenuItemClickListener true
@@ -443,6 +451,42 @@ class AppsFragment : Fragment() {
             viewModel.launchLiveData.value = null
         } catch (e: Exception) {
             Log.e(TAG, "Error in onStop: ${e.message}")
+        }
+    }
+
+    /**
+     * Per-app virtual root toggle. Default OFF; OFF means root is
+     * completely absent for the app (no su/Magisk to detect). ON gives
+     * the app a working su and root-level access inside the guest space
+     * only — it never roots the phone. Takes effect after restarting
+     * the guest app (the engine reads the config at process start).
+     */
+    private fun toggleAppRoot(info: AppInfo) {
+        try {
+            if (GuestRoot.isEnabled(userID, info.packageName)) {
+                GuestRoot.setEnabled(userID, info.packageName, false)
+                DebugLog.log(
+                    "GUEST_ROOT",
+                    "package=${info.packageName} user=$userID enabled=false source=app-menu"
+                )
+                toast(getString(R.string.app_root_off, info.name))
+            } else {
+                MaterialDialog(requireContext()).show {
+                    title(text = getString(R.string.guest_root_warning_title, info.name))
+                    message(text = getString(R.string.guest_root_warning, info.name))
+                    positiveButton(R.string.guest_root_enable) {
+                        GuestRoot.setEnabled(userID, info.packageName, true)
+                        DebugLog.log(
+                            "GUEST_ROOT",
+                            "package=${info.packageName} user=$userID enabled=true source=app-menu"
+                        )
+                        toast(getString(R.string.app_root_on, info.name))
+                    }
+                    negativeButton(R.string.cancel)
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error toggling app root: ${e.message}")
         }
     }
 

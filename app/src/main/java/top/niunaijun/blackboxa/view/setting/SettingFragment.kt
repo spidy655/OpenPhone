@@ -23,13 +23,6 @@ class SettingFragment : PreferenceFragmentCompat() {
         initGms()
 
         invalidHideState {
-            val rootHidePreference: Preference = (findPreference("root_hide")!!)
-            val hideRoot = AppManager.mBlackBoxLoader.hideRoot()
-            rootHidePreference.setDefaultValue(hideRoot)
-            rootHidePreference
-        }
-
-        invalidHideState {
             val daemonPreference: Preference = (findPreference("daemon_enable")!!)
             val mDaemonEnable = AppManager.mBlackBoxLoader.daemonEnable()
             daemonPreference.setDefaultValue(mDaemonEnable)
@@ -58,15 +51,15 @@ class SettingFragment : PreferenceFragmentCompat() {
     private fun initGms() {
         val gmsManagerPreference: Preference = (findPreference("gms_manager")!!)
 
-        if (BlackBoxCore.get().isSupportGms) {
-
-            gmsManagerPreference.setOnPreferenceClickListener {
-                GmsManagerActivity.start(requireContext())
-                true
-            }
-        } else {
+        // Always reachable: even with no Google services on the host, the
+        // user can import their own GApps APKs in the GMS Manager
+        // (long-press a user there).
+        if (!BlackBoxCore.get().isSupportGms) {
             gmsManagerPreference.summary = getString(R.string.no_gms)
-            gmsManagerPreference.isEnabled = false
+        }
+        gmsManagerPreference.setOnPreferenceClickListener {
+            GmsManagerActivity.start(requireContext())
+            true
         }
     }
 
@@ -75,10 +68,6 @@ class SettingFragment : PreferenceFragmentCompat() {
         pref.setOnPreferenceChangeListener { preference, newValue ->
             val tmpHide = (newValue == true)
             when (preference.key) {
-                "root_hide" -> {
-
-                    AppManager.mBlackBoxLoader.invalidHideRoot(tmpHide)
-                }
                 "daemon_enable" -> {
                     AppManager.mBlackBoxLoader.invalidDaemonEnable(tmpHide)
                 }
@@ -95,30 +84,18 @@ class SettingFragment : PreferenceFragmentCompat() {
         }
     }
     /**
-     * Guest root toggle (instance 0 for the MVP; key is per-instance:
-     * guest_root_instance_<id>). Default OFF.
-     * TODO(openphone): enforcement is a stub for now — the preference is stored,
-     * but the engine does not yet grant/deny su inside the guest.
-     * Wire this to the engine before advertising root support.
+     * Per-app guest root is toggled from the app list (long-press a guest
+     * app -> "Root access"); enforcement lives in the engine
+     * (Bcore GuestRoot + IOCore). This Settings entry only explains it.
      */
     private fun initGuestRoot() {
-        val pref = findPreference<SwitchPreferenceCompat>("guest_root_instance_0") ?: return
-        pref.setOnPreferenceChangeListener { _, newValue ->
-            if (newValue == true) {
-                AlertDialog.Builder(requireContext())
-                    .setTitle(R.string.guest_root_warning_title)
-                    .setMessage(R.string.guest_root_warning)
-                    .setPositiveButton(R.string.guest_root_enable) { _, _ ->
-                        pref.isChecked = true
-                        DebugLog.log("GUEST_ROOT", "instance=0 enabled=true")
-                    }
-                    .setNegativeButton(R.string.cancel, null)
-                    .show()
-                false
-            } else {
-                DebugLog.log("GUEST_ROOT", "instance=0 enabled=false")
-                true
-            }
+        findPreference<Preference>("guest_root_info")?.setOnPreferenceClickListener {
+            AlertDialog.Builder(requireContext())
+                .setTitle(R.string.guest_root)
+                .setMessage(R.string.guest_root_info)
+                .setPositiveButton(R.string.done, null)
+                .show()
+            true
         }
     }
 

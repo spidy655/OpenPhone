@@ -5,6 +5,8 @@
 
     <item android:id="@+id/app_stop" android:title="@string/app_stop"/>
 
+    <item android:id="@+id/app_root" android:title="@string/app_root" android:checkable="true"/>
+
     <item android:id="@+id/app_remove" android:title="@string/app_remove"/>
     <item android:id="@+id/app_shortcut" android:title="@string/app_shortcut"/>
 </menu>

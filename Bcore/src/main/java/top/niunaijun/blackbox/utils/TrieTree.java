@@ -65,8 +65,15 @@ public class TrieTree {
         }
     }
 
+    /**
+     * Longest-prefix match. (Was shortest-prefix: a broad rule such as
+     * /data/data shadowed the specific /data/data/<pkg> rule. Longest
+     * match keeps specific rules winning, which per-app guest root's
+     * broad virtual-/data rules rely on.)
+     */
     public String search(String word) {
         TrieNode current = root;
+        String best = null;
         for (int index = 0; index < word.length(); ++index) {
             char content = word.charAt(index);
 
@@ -74,11 +81,11 @@ public class TrieTree {
             if (current.children.contains(node))
                 current = current.nextNode(content);
             else
-                return null;
+                break;
 
             if (current.isEnd)
-                return current.word;
+                best = current.word;
         }
-        return null;
+        return best;
     }
 }

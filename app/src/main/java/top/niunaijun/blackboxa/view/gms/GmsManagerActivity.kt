@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Switch
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.ViewModelProvider
 import androidx.recyclerview.widget.LinearLayoutManager
 import cbfg.rvadapter.RVAdapter
@@ -24,6 +25,16 @@ class GmsManagerActivity : LoadingActivity() {
     private lateinit var mAdapter: RVAdapter<GmsBean>
 
     private val viewBinding: ActivityGmsBinding by inflate()
+
+    private var importUserID: Int = 0
+
+    private val importLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            if (!uris.isNullOrEmpty()) {
+                showLoading()
+                viewModel.importGApps(this, importUserID, uris)
+            }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -73,6 +84,14 @@ class GmsManagerActivity : LoadingActivity() {
             }
         }
 
+        viewModel.mImportLiveData.observe(this) { result ->
+            hideLoading()
+            if (result != null) {
+                toast(result.msg)
+                viewModel.getInstalledUser()
+            }
+        }
+
         viewModel.getInstalledUser()
     }
 
@@ -86,6 +105,10 @@ class GmsManagerActivity : LoadingActivity() {
                     installGms(item.userID, checkbox)
                 }
             }
+        mAdapter.setItemLongClickListener { _, item, _ ->
+            importGApps(item.userID)
+            true
+        }
         viewBinding.recyclerView.layoutManager = LinearLayoutManager(this)
 
     }
@@ -101,6 +124,23 @@ class GmsManagerActivity : LoadingActivity() {
             negativeButton(R.string.cancel){
                 checkbox.isChecked = !checkbox.isChecked
             }
+        }
+    }
+
+    /**
+     * User-supplied GApps import (long-press a user). OpenPhone does not
+     * bundle Google binaries; only APKs the user picks are installed, and
+     * only known Google packages are accepted (see GmsRepository).
+     */
+    private fun importGApps(userID: Int){
+        MaterialDialog(this).show {
+            title(R.string.gms_import)
+            message(R.string.gms_import_hint)
+            positiveButton(R.string.done){
+                importUserID = userID
+                importLauncher.launch(arrayOf("application/vnd.android.package-archive"))
+            }
+            negativeButton(R.string.cancel)
         }
     }
 

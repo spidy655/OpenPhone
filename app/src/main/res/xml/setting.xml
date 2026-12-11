@@ -14,10 +14,6 @@
 
 
         <SwitchPreferenceCompat
-                app:key="root_hide"
-                app:title="@string/hide_root" />
-
-        <SwitchPreferenceCompat
                 app:key="daemon_enable"
                 app:title="@string/daemon_enable" />
 
@@ -31,11 +27,10 @@
                 app:title="@string/disable_flag_secure"
                 app:summary="@string/disable_flag_secure_summary" />
 
-            <SwitchPreferenceCompat
-                app:key="guest_root_instance_0"
-                app:title="@string/guest_root"
-                app:summary="@string/guest_root_summary"
-                app:defaultValue="false" />
+            <Preference
+                android:key="guest_root_info"
+                android:title="@string/guest_root"
+                android:summary="@string/guest_root_summary" />
 
             <Preference
                 android:key="debug_log_export"

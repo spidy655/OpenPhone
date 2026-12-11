@@ -1252,6 +1252,11 @@ public class BlackBoxCore extends ClientConfiguration {
         return !GmsCore.isInstalledGoogleService(userId);
     }
 
+    /** True for known Google service/app packages (GMS import validation). */
+    public boolean isGooglePackage(String packageName) {
+        return GmsCore.isGoogleAppOrService(packageName);
+    }
+
     
     private enum ProcessType {
         

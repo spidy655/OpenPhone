@@ -1,5 +1,7 @@
 package top.niunaijun.blackboxa.view.gms
 
+import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.MutableLiveData
 import top.niunaijun.blackboxa.bean.GmsBean
 import top.niunaijun.blackboxa.bean.GmsInstallBean
@@ -13,6 +15,8 @@ class GmsViewModel(private val mRepo: GmsRepository) : BaseViewModel() {
 
     val mUpdateInstalledLiveData = MutableLiveData<GmsInstallBean>()
 
+    val mImportLiveData = MutableLiveData<GmsInstallBean>()
+
     fun getInstalledUser() {
         launchOnUI {
             mRepo.getGmsInstalledList(mInstalledLiveData)
@@ -22,6 +26,13 @@ class GmsViewModel(private val mRepo: GmsRepository) : BaseViewModel() {
     fun installGms(userID: Int) {
         launchOnUI {
             mRepo.installGms(userID,mUpdateInstalledLiveData)
+        }
+    }
+
+    fun importGApps(context: Context, userID: Int, uris: List<Uri>) {
+        val appContext = context.applicationContext
+        launchOnUI {
+            mRepo.importGApps(appContext, userID, uris, mImportLiveData)
         }
     }
 

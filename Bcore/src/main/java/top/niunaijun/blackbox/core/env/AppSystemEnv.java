@@ -44,6 +44,7 @@ public class AppSystemEnv {
         sSuPackages.add("com.koushikdutta.superuser");
         sSuPackages.add("com.thirdparty.superuser");
         sSuPackages.add("com.yellowes.su");
+        sSuPackages.add("com.topjohnwu.magisk");
 
 
 
@@ -64,7 +65,13 @@ public class AppSystemEnv {
     }
 
     public static boolean isBlackPackage(String packageName) {
-        if (BlackBoxCore.get().isHideRoot() && sSuPackages.contains(packageName)) {
+        // Per-app guest root: su-manager packages are hidden from a guest
+        // app unless root is ON for that app (root OFF = completely
+        // absent, nothing to detect). Outside a guest process
+        // getAppPackageName() is null, so they stay hidden there too.
+        if (sSuPackages.contains(packageName)
+                && !top.niunaijun.blackbox.core.GuestRoot.isEnabled(
+                        BlackBoxCore.getUserId(), BlackBoxCore.getAppPackageName())) {
             return true;
         }
         return false;

@@ -11,11 +11,23 @@ real phone.
 - **Is:** container app-virtualization based on the Apache-2.0
   NewBlackbox/BlackBox engine. Guest apps run on the host framework with
   isolated data and identity, at near-native speed (no emulation).
-- **Is not (yet):** a real Android 10 ROM guest. Guest apps see the host
-  Android version. A true AOSP Android 10 guest engine is a later phase
-  (see PLAN.md).
+- **Is not:** a real Android 10 ROM guest. Guest apps see the host
+  Android version. (Direction change 2026-12-12: the Phase 2 AOSP guest
+  work in `guestengine/` is kept but deprioritised; the headline features
+  are now GMS inside the guest and per-app virtual root, below.)
 - Apps that require Play Integrity (banking, some games) will not work
-  inside. Google services support is limited.
+  inside.
+- **GMS inside the guest:** Settings -> GMS Manager clones the Google
+  services already on your phone into the guest user (nothing is bundled
+  or downloaded), or long-press a user there to import your own GApps
+  APKs. Sign in with a separate account, not your main one. Play
+  Integrity still fails in the virtual environment.
+- **Per-app virtual root:** long-press a guest app -> "Root access".
+  Off by default for every app; when off, root is completely absent for
+  that app (no su/Magisk to detect). When on (e.g. MiXplorer), the app
+  gets a working `su` and root-level access inside the guest space only
+  (other guest apps' data, installed guest apps, virtual /data). It
+  never roots your phone.
 
 ## Privacy rules
 
@@ -23,8 +35,9 @@ real phone.
 - Minimal permissions: 154 of the engine's 249 declared permissions are
   removed; see PERMISSIONS.md for kept vs removed and why.
 - Guest data stays local; cloud backup of app data is disabled.
-- Guest root is per-instance, **off by default**, behind a warning dialog.
-  (MVP: the toggle is stored; engine enforcement is a marked stub.)
+- Guest root is per-app, **off by default**, behind a warning dialog, and
+  enforced in the engine (IOCore + GuestRoot): off = su/Magisk paths
+  hidden, on = virtual su + virtual /data access, guest space only.
 
 ## Build
 
