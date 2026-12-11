@@ -124,8 +124,8 @@ class GmsRepository {
 
     /**
      * Reads one picked file: an APK is taken as-is; a zip is walked for
-     * .apk entries (priv-app/app paths in GApps zips), recursing into
-     * nested zips (NikGapps AppSet/*.zip). Extracted APKs go to temp
+     * .apk entries (priv-app and app paths in GApps zips), recursing into
+     * nested zips (NikGapps AppSet nested zips). Extracted APKs go to temp
      * files with generated names — entry names are never used as paths.
      * Everything streams through temp files; a 200 MB NikGapps zip is
      * never held in memory.
@@ -152,7 +152,7 @@ class GmsRepository {
             val names = zip.entries().toList().map { it.name }
             val apkEntries = names.count { it.endsWith(".apk", ignoreCase = true) }
             // An APK is itself a zip; tell them apart by
-            // AndroidManifest.xml at the root (APK) vs priv-app/app
+            // AndroidManifest.xml at the root (APK) vs priv-app and app
             // entries (GApps zip).
             if ("AndroidManifest.xml" in names && apkEntries == 0) {
                 val tmp = File.createTempFile("gapps-import-", ".apk", context.cacheDir)

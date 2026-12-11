@@ -123,3 +123,23 @@ dependencies {
     implementation 'androidx.work:work-runtime:2.7.1'
 
 }
+
+// OpenPhone per-app virtual root: compile the native su helper
+// (src/main/cpp/openphone_su.c) as an arm64 PIE executable named
+// libopenphonesu.so in jniLibs, so it is packaged and extracted to
+// nativeLibraryDir — the one place an app may exec its own binaries
+// from on modern Android. ndk-build cannot do this (it rejects .so
+// module filenames for executables), so compile it directly.
+tasks.register('buildOpenPhoneSu', Exec) {
+    def ndkDir = android.ndkDirectory
+    def hostTag = System.getProperty('os.name').toLowerCase().contains('mac') ? 'darwin-x86_64' :
+            System.getProperty('os.name').toLowerCase().contains('win') ? 'windows-x86_64' : 'linux-x86_64'
+    def clang = new File(ndkDir, "toolchains/llvm/prebuilt/${hostTag}/bin/aarch64-linux-android29-clang")
+    def src = file('src/main/cpp/openphone_su.c')
+    def out = file('src/main/jniLibs/arm64-v8a/libopenphonesu.so')
+    inputs.file(src)
+    outputs.file(out)
+    doFirst { out.parentFile.mkdirs() }
+    commandLine clang.absolutePath, '-O2', '-Wall', '-pie', '-o', out.absolutePath, src.absolutePath
+}
+tasks.named('preBuild').configure { dependsOn('buildOpenPhoneSu') }
