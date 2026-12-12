@@ -10,6 +10,7 @@ import black.android.os.BRIUserManagerStub;
 import black.android.os.BRServiceManager;
 import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.app.BActivityThread;
+import top.niunaijun.blackbox.core.GuestRoot;
 import top.niunaijun.blackbox.fake.hook.BinderInvocationStub;
 import top.niunaijun.blackbox.fake.hook.MethodHook;
 import top.niunaijun.blackbox.fake.hook.ProxyMethod;
@@ -32,7 +33,7 @@ public class IUserManagerProxy extends BinderInvocationStub {
 
     @Override
     public boolean isBadEnv() {
-        return false;
+        return isServiceReplaced(Context.USER_SERVICE);
     }
 
     @ProxyMethod("getApplicationRestrictions")
@@ -63,6 +64,7 @@ public class IUserManagerProxy extends BinderInvocationStub {
     public static class IsUserUnlocked extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) {
+            GuestRoot.logEvent("GMS_PROXY", "user isUserUnlocked intercepted -> true");
             return true;
         }
     }

@@ -426,6 +426,13 @@ public class BActivityThread extends IBActivityThread.Stub {
 
         NativeCore.init(Build.VERSION.SDK_INT);
         assert packageContext != null;
+        // Re-inject any system-service proxy lost since process start
+        // (locale/user/role for Play Store & browsers) BEFORE the
+        // guest Application is created and can cache host managers.
+        try {
+            top.niunaijun.blackbox.fake.hook.HookManager.get().checkAll();
+        } catch (Throwable ignored) {
+        }
         IOCore.get().enableRedirect(packageContext);
 
         AppBindData bindData = new AppBindData();

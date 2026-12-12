@@ -4,6 +4,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 
 import black.android.os.BRServiceManager;
+import top.niunaijun.blackbox.core.GuestRoot;
 import top.niunaijun.blackbox.fake.hook.BinderInvocationStub;
 import top.niunaijun.blackbox.fake.hook.MethodHook;
 import top.niunaijun.blackbox.fake.hook.ProxyMethod;
@@ -42,13 +43,14 @@ public class IRoleManagerProxy extends BinderInvocationStub {
 
     @Override
     public boolean isBadEnv() {
-        return false;
+        return isServiceReplaced(SERVICE);
     }
 
     @ProxyMethod("isRoleHeldAsUser")
     public static class IsRoleHeldAsUser extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) {
+            GuestRoot.logEvent("GMS_PROXY", "role isRoleHeldAsUser intercepted -> false");
             return false;
         }
     }

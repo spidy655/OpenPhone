@@ -3,6 +3,7 @@
 #include "Log.h"
 #include "xdl.h"
 #include "Dobby/dobby.h"
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <spawn.h>
@@ -152,11 +153,23 @@ static void guest_exit_log(const char *what, long code, void *caller) {
     localtime_r(&tp.tv_sec, &tmv);
     char ts[64];
     strftime(ts, sizeof(ts), "%Y-%m-%dT%H:%M:%S", &tmv);
+    /* Resolve the caller to library+offset (MT Manager aborts itself
+     * ~2s after launch, root off; a raw address names nothing). */
+    Dl_info info;
+    const char *lib = "?";
+    const char *sym = "?";
+    long offset = 0;
+    if (caller && dladdr(caller, &info)) {
+        if (info.dli_fname) lib = info.dli_fname;
+        if (info.dli_sname) sym = info.dli_sname;
+        if (info.dli_fbase)
+            offset = (long) ((char *) caller - (char *) info.dli_fbase);
+    }
     int n = snprintf(buf, sizeof(buf),
-                     "%s.%03ld [GUEST_EXIT] pkg=%s via=%s code=%ld caller=%p pid=%d\n",
+                     "%s.%03ld [GUEST_EXIT] pkg=%s via=%s code=%ld caller=%p callerLib=%s callerOffset=0x%lx callerSym=%s pid=%d\n",
                      ts, tp.tv_nsec / 1000000,
                      getenv("OPENPHONE_GUEST_PKG") ?: "?",
-                     what, code, caller, (int)getpid());
+                     what, code, caller, lib, offset, sym, (int)getpid());
     if (n > 0) {
         ssize_t ignored = write(fd, buf, n < (int)sizeof(buf) ? n : (int)sizeof(buf));
         (void)ignored;

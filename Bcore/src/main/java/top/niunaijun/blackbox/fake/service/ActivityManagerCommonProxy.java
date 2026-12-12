@@ -12,6 +12,7 @@ import java.io.File;
 import java.lang.reflect.Method;
 
 import top.niunaijun.blackbox.BlackBoxCore;
+import top.niunaijun.blackbox.core.GuestRoot;
 import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.fake.hook.MethodHook;
 import top.niunaijun.blackbox.fake.hook.ProxyMethod;
@@ -91,6 +92,17 @@ public class ActivityManagerCommonProxy {
                         StartActivityCompat.getResolvedType(args),
                         BActivityThread.getUserId());
                 if (resolveInfo == null) {
+                    // GMS Sign-in bounce: if this is an auth intent and
+                    // guest resolution failed, it falls through to the
+                    // host and silently dies. Name it in the log.
+                    if (isAuthIntent(intent)) {
+                        GuestRoot.logEvent("GMS_ACCOUNT",
+                                "signin-intent UNRESOLVED component="
+                                        + intent.getComponent()
+                                        + " action=" + intent.getAction()
+                                        + " pkg=" + intent.getPackage()
+                                        + " from=" + BActivityThread.getAppPackageName());
+                    }
                     intent.setPackage(origPackage);
                     return method.invoke(who, args);
                 }
@@ -99,6 +111,14 @@ public class ActivityManagerCommonProxy {
 
             intent.setExtrasClassLoader(who.getClass().getClassLoader());
             intent.setComponent(new ComponentName(resolveInfo.activityInfo.packageName, resolveInfo.activityInfo.name));
+            if (isAuthIntent(intent)) {
+                GuestRoot.logEvent("GMS_ACCOUNT",
+                        "signin-intent component=" + intent.getComponent()
+                                + " action=" + intent.getAction()
+                                + " flags=0x" + Integer.toHexString(intent.getFlags())
+                                + " from=" + BActivityThread.getAppPackageName()
+                                + " result=guest-start");
+            }
             BlackBoxCore.getBActivityManager().startActivityAms(BActivityThread.getUserId(),
                     StartActivityCompat.getIntent(args),
                     StartActivityCompat.getResolvedType(args),
@@ -108,6 +128,22 @@ public class ActivityManagerCommonProxy {
                     StartActivityCompat.getFlags(args),
                     StartActivityCompat.getOptions(args));
             return 0;
+        }
+
+        private boolean isAuthIntent(Intent intent) {
+            if (intent == null) return false;
+            String pkg = intent.getComponent() != null
+                    ? intent.getComponent().getPackageName()
+                    : intent.getPackage();
+            String cls = intent.getComponent() != null
+                    ? intent.getComponent().getClassName() : "";
+            String action = intent.getAction() != null ? intent.getAction() : "";
+            return "com.google.android.gms".equals(pkg)
+                    || cls.contains("auth") || cls.contains("Auth")
+                    || cls.contains("signin") || cls.contains("SignIn")
+                    || action.contains("AUTHENTICATOR")
+                    || "com.google.android.gms".equals(
+                            BActivityThread.getAppPackageName());
         }
 
         private Intent getIntent(Object[] args) {

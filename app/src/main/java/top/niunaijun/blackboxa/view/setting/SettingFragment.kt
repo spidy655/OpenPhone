@@ -184,18 +184,52 @@ class SettingFragment : PreferenceFragmentCompat() {
                         return proc.waitFor() to (out + err).trim().replace("\n", " | ")
                     }
                     val canonical = su.canonicalPath
-                    val (c6, o6) = runCmd(arrayOf(canonical, "-c", "id"))
-                    probe(
-                        "su-canonical-exec",
-                        c6 == 0 && o6.contains("uid=0(root)"),
-                        "canonical=$canonical exit=$c6 out=$o6"
-                    )
-                    val (c7, o7) = runCmd(arrayOf("su", "-c", "id"))
-                    probe(
-                        "su-path-execvp",
-                        c7 == 0 && o7.contains("uid=0(root)"),
-                        "exit=$c7 out=$o7"
-                    )
+                    // Each remaining probe isolated: one exception must
+                    // not mask the others (previously the execvp
+                    // EACCES replaced the whole tail with one
+                    // "exception" probe).
+                    try {
+                        val (c6, o6) = runCmd(arrayOf(canonical, "-c", "id"))
+                        probe(
+                            "su-canonical-exec",
+                            c6 == 0 && o6.contains("uid=0(root)"),
+                            "canonical=$canonical exit=$c6 out=$o6"
+                        )
+                    } catch (e: Exception) {
+                        probe("su-canonical-exec", false, e.toString())
+                    }
+                    try {
+                        // Bare `su` via PATH. Runtime.exec("su") does
+                        // its own PATH search ignoring the env PATH
+                        // (EACCES from a host candidate); a shell does
+                        // the lookup the way guest apps' execvp does
+                        // after ExecHook translation.
+                        val (c7, o7) = runCmd(
+                            arrayOf("/system/bin/sh", "-c", "exec su -c id")
+                        )
+                        probe(
+                            "su-path-execvp",
+                            c7 == 0 && o7.contains("uid=0(root)"),
+                            "exit=$c7 out=$o7"
+                        )
+                    } catch (e: Exception) {
+                        probe("su-path-execvp", false, e.toString())
+                    }
+                    try {
+                        // Exact MiXplorer session: su -M /system/bin/sh,
+                        // then commands on stdin.
+                        val (c8, o8) = runSu(
+                            listOf("-M", "/system/bin/sh"),
+                            "id\nls /data/data\nexit\n"
+                        )
+                        probe(
+                            "su-M-sh-interactive",
+                            c8 == 0 && o8.contains("uid=0(root)"),
+                            "exit=$c8 out=" + o8.take(200)
+                        )
+                    } catch (e: Exception) {
+                        probe("su-M-sh-interactive", false, e.toString())
+                    }
                 } catch (e: Exception) {
                     probe("exception", false, e.javaClass.simpleName + ": " + e.message)
                 }

@@ -77,6 +77,28 @@ public abstract class BinderInvocationStub extends ClassInvocationStub implement
         Map<String, IBinder> services = BRServiceManager.get().sCache();
         services.put(name, this);
         purgeCachedSystemService(name);
+        // Play Store kept crashing on host locale/direct-boot checks
+        // despite these proxies, with no log proving installation or
+        // interception. Name both, once per process.
+        try {
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_PROXY",
+                    "installed service=" + name + " proxy="
+                            + getClass().getSimpleName()
+                            + " cacheNow=" + (services.get(name) == this));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** True when ServiceManager cache no longer holds this proxy
+     * (overwritten after install) — HookManager.checkAll() then
+     * re-injects. Previously isBadEnv() was hard-coded false and
+     * checkAll() was never called, so a lost proxy stayed lost. */
+    protected boolean isServiceReplaced(String name) {
+        try {
+            return BRServiceManager.get().sCache().get(name) != this;
+        } catch (Throwable e) {
+            return true;
+        }
     }
 
     /**

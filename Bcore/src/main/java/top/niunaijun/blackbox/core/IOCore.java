@@ -208,6 +208,7 @@ public class IOCore {
             } catch (Exception ignored) {
             }
             proc(rule);
+            guestIdentity(rule, packageName);
         } catch (Exception e) {
             e.printStackTrace();
         }
@@ -278,6 +279,59 @@ public class IOCore {
         GuestRoot.logEvent("SU_GRANT",
                 "package=" + packageName + " user=" + guestUserId
                         + " root=on su=" + su + " scope=guest-space-only");
+    }
+
+    /**
+     * Consistent guest identity in /proc for apps whose native
+     * anti-virtualisation check aborts on sight of the host (MT
+     * Manager: [GUEST_EXIT] via=abort ~2s after launch, root off,
+     * no Java crash; cmdline already shows the guest process name).
+     * /proc/self/maps and /proc/self/status are the remaining places
+     * naming the host package / stub process. Serve sanitised copies
+     * (same addresses/permissions, host paths rewritten to the
+     * guest's own) for MT only, so other apps keep the real files.
+     * If MT still aborts, [GUEST_EXIT] callerLib names the checker.
+     */
+    private void guestIdentity(Map<String, String> rule, String packageName) {
+        if (!"bin.mt.plus".equals(packageName)) return;
+        try {
+            int pid = Process.myPid();
+            File dir = BEnvironment.getProcDir(BlackBoxCore.getAppPid());
+            String hostPkg = BlackBoxCore.getHostPkg();
+            File maps = new File(dir, "maps");
+            StringBuilder out = new StringBuilder();
+            try (java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.FileReader("/proc/self/maps"))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    out.append(line.replace(hostPkg, packageName)
+                            .replace("/blackbox/", "/data/")).append('\n');
+                }
+            }
+            FileUtils.writeToFile(out.toString().getBytes("UTF-8"), maps);
+            File status = new File(dir, "status");
+            StringBuilder st = new StringBuilder();
+            try (java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.FileReader("/proc/self/status"))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    if (line.startsWith("Name:")) {
+                        line = "Name:\t" + packageName;
+                    }
+                    st.append(line.replace(hostPkg, packageName)).append('\n');
+                }
+            }
+            FileUtils.writeToFile(st.toString().getBytes("UTF-8"), status);
+            rule.put("/proc/self/maps", maps.getAbsolutePath());
+            rule.put("/proc/" + pid + "/maps", maps.getAbsolutePath());
+            rule.put("/proc/self/status", status.getAbsolutePath());
+            rule.put("/proc/" + pid + "/status", status.getAbsolutePath());
+            GuestRoot.logEvent("GUEST_IDENTITY",
+                    "pkg=" + packageName + " maps/status sanitised");
+        } catch (Exception e) {
+            GuestRoot.logEvent("GUEST_IDENTITY",
+                    "pkg=" + packageName + " FAILED " + e);
+        }
     }
 
     private void proc(Map<String, String> rule) {

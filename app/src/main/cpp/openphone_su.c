@@ -399,6 +399,7 @@ int main(int argc, char **argv) {
 
     const char *command = NULL;
     char joined_cmd[4096] = "";
+    bool want_interactive = false;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (strcmp(a, "-c") == 0 || strcmp(a, "--command") == 0) {
@@ -426,12 +427,36 @@ int main(int argc, char **argv) {
         } else if (strcmp(a, "-h") == 0 || strcmp(a, "--help") == 0) {
             printf("usage: su [-c command] [user]\n");
             return 0;
-        } else if (strcmp(a, "-s") == 0 || strcmp(a, "--shell") == 0 ||
-                   strcmp(a, "-u") == 0 || strcmp(a, "--user") == 0) {
-            i++; /* skip its value */
-        } else if (a[0] == '-' && a[1] != '\0') {
-            /* -mm, -M, --mount-master, -p, -l, -, unknown flags: ignore. */
+        } else if (strcmp(a, "-s") == 0 || strcmp(a, "--shell") == 0) {
+            /* su -s /system/bin/sh [user]: interactive shell session. */
+            i++; /* skip shell path */
+            want_interactive = true;
+        } else if (strncmp(a, "--shell=", 8) == 0) {
+            want_interactive = true;
+        } else if (strcmp(a, "-u") == 0 || strcmp(a, "--user") == 0) {
+            i++; /* skip user value */
+        } else if (strcmp(a, "--") == 0) {
+            /* Everything after -- is the command. */
+            for (int j = i + 1; j < argc; j++) {
+                if (joined_cmd[0]) strncat(joined_cmd, " ", sizeof(joined_cmd) - strlen(joined_cmd) - 1);
+                strncat(joined_cmd, argv[j], sizeof(joined_cmd) - strlen(joined_cmd) - 1);
+            }
+            if (joined_cmd[0]) command = joined_cmd;
+            break;
+        } else if (strcmp(a, "--mount-master") == 0 ||
+                   strcmp(a, "--login") == 0 ||
+                   strcmp(a, "--preserve-environment") == 0 ||
+                   strcmp(a, "--interactive") == 0) {
+            /* Magisk flags: we already run in the guest mount space. */
             continue;
+        } else if (a[0] == '-' && a[1] != '\0' &&
+                   strspn(a + 1, "Mmplis") == strlen(a + 1)) {
+            /* Combined short flags: -M (mount-master, MiXplorer uses
+             * `su -M /system/bin/sh`), -mm, -p, -l, -i, -s handled
+             * above when separate. Ignore: virtual root either way. */
+            continue;
+        } else if (a[0] == '-' && a[1] != '\0') {
+            continue; /* unknown flag: ignore rather than fail */
         } else if (strcmp(a, "root") == 0 || strcmp(a, "shell") == 0 ||
                    strcmp(a, "system") == 0 ||
                    (a[0] >= '0' && a[0] <= '9' && atoi(a) >= 0 &&
@@ -446,6 +471,27 @@ int main(int argc, char **argv) {
             command = joined_cmd;
             break;
         }
+    }
+
+    /* `su -M /system/bin/sh` (MiXplorer) and friends ask for an
+     * interactive shell session, NOT a one-shot command. Running it
+     * as `sh -c "<prelude> /system/bin/sh"` spawned a nested shell
+     * WITHOUT the id/whoami prelude functions, so `id` answered the
+     * real uid, MiXplorer judged root broken and retried forever
+     * (phone log: repeated `su -M /system/bin/sh`, no exit line).
+     * A bare shell path as the whole command = interactive session
+     * in the prelude shell, stdin/stdout relayed per command. */
+    if (command && (strcmp(command, "/system/bin/sh") == 0 ||
+                    strcmp(command, "sh") == 0 ||
+                    strcmp(command, "/bin/sh") == 0 ||
+                    strcmp(command, "bash") == 0 ||
+                    strcmp(command, "/system/bin/bash") == 0)) {
+        log_line("interactive-shell via=bare-shell cmd=%s", command);
+        return run_interactive();
+    }
+    if (want_interactive && !command) {
+        log_line("interactive-shell via=-s");
+        return run_interactive();
     }
 
     if (command) {

@@ -1593,7 +1593,10 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         private void unbind() {
             if (mAuthenticator != null) {
                 mAuthenticator = null;
-                mContext.unbindService(this);
+                try {
+                    mContext.unbindService(this);
+                } catch (Throwable ignored) {
+                }
             }
         }
 
@@ -1813,9 +1816,36 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
 
 
-            boolean bindOk = mContext.bindService(intent, this, flags);
-            GuestRoot.logEvent("GMS_ACCOUNT", "bindService component="
-                    + componentName + " result=" + bindOk);
+            // Bind through the GUEST service machinery, not the host:
+            // mContext.bindService(guestComponent) from this server
+            // process was accepted (result=true) but onServiceConnected
+            // NEVER fired (session TIMEOUT connected=false) — the host
+            // has no such service, and the AM-proxy path from the
+            // server process does not deliver. That is also why GMS
+            // Sign-in bounced back to its first page: addAccount never
+            // reached the authenticator. Ask BActivityManager for the
+            // stub-service intent (starts the guest GMS process) and
+            // bind THAT; ProxyService.onBind returns the authenticator
+            // binder from inside the guest.
+            Intent stubIntent = null;
+            try {
+                stubIntent = BlackBoxCore.getBActivityManager().bindService(
+                        intent, null, null, mAccounts.userId);
+            } catch (Throwable e) {
+                GuestRoot.logEvent("GMS_ACCOUNT",
+                        "bindService stub FAILED component=" + componentName
+                                + " error=" + e);
+            }
+            boolean bindOk = false;
+            if (stubIntent != null && stubIntent.getComponent() != null) {
+                bindOk = mContext.bindService(stubIntent, this, flags);
+                GuestRoot.logEvent("GMS_ACCOUNT", "bindService component="
+                        + componentName + " stub=" + stubIntent.getComponent()
+                        + " result=" + bindOk);
+            } else {
+                GuestRoot.logEvent("GMS_ACCOUNT", "bindService component="
+                        + componentName + " stub=null result=false");
+            }
             if (!bindOk) {
                 if (Log.isLoggable(TAG, Log.VERBOSE)) {
                     Log.v(TAG, "bindService to " + componentName + " failed");

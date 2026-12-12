@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import black.android.os.BRServiceManager;
+import top.niunaijun.blackbox.core.GuestRoot;
 import top.niunaijun.blackbox.fake.hook.BinderInvocationStub;
 import top.niunaijun.blackbox.fake.hook.MethodHook;
 import top.niunaijun.blackbox.fake.hook.ProxyMethod;
@@ -53,7 +54,7 @@ public class ILocaleManagerProxy extends BinderInvocationStub {
 
     @Override
     public boolean isBadEnv() {
-        return false;
+        return isServiceReplaced(Context.LOCALE_SERVICE);
     }
 
     private static String packageArg(Object[] args) {
@@ -69,7 +70,8 @@ public class ILocaleManagerProxy extends BinderInvocationStub {
     public static class GetApplicationLocales extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) {
-            LocaleList locales = sGuestLocales.get(packageArg(args));
+            LocaleList locales
+            GuestRoot.logEvent("GMS_PROXY", "locale getApplicationLocales intercepted pkg=" + packageArg(args)); = sGuestLocales.get(packageArg(args));
             return locales != null ? locales : LocaleList.getEmptyLocaleList();
         }
     }
@@ -79,6 +81,7 @@ public class ILocaleManagerProxy extends BinderInvocationStub {
         @Override
         protected Object hook(Object who, Method method, Object[] args) {
             if (args != null) {
+            GuestRoot.logEvent("GMS_PROXY", "locale setApplicationLocales intercepted pkg=" + packageArg(args));
                 for (Object arg : args) {
                     if (arg instanceof LocaleList) {
                         sGuestLocales.put(packageArg(args), (LocaleList) arg);
