@@ -45,15 +45,15 @@ class GuestChooseAccountActivity : Activity() {
         }
 
         val types: Array<AuthenticatorDescription> = try {
-            service.authenticatorTypes(userId) ?: emptyArray()
+            service.getAuthenticatorTypes(userId) ?: emptyArray()
         } catch (t: Throwable) {
             GuestRoot.logEvent("GMS_ACCOUNT", "guest picker types FAILED $t")
             emptyArray()
         }
 
-        val allowed = intent?.getStringArrayExtra(
-            AccountManager.EXTRA_ALLOWABLE_ACCOUNT_TYPES_STRING_ARRAY
-        )
+        // AccountManager.EXTRA_ALLOWABLE_ACCOUNT_TYPES_STRING_ARRAY is a
+        // hidden constant, so the literal value is used here.
+        val allowed = intent?.getStringArrayExtra("allowableAccountTypes")
         val visible = if (allowed == null || allowed.isEmpty()) {
             types.toList()
         } else {
