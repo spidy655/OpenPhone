@@ -74,6 +74,10 @@ public class NativeUtils {
                 Log.d(TAG, libName + " skip copy");
                 continue;
             }
+            if (libFile.exists()) {
+                libFile.setWritable(true);
+                libFile.delete();
+            }
             FileOutputStream fos = new FileOutputStream(libFile);
             Log.d(TAG, "copy so " + entry.getName() + " of " + cpuArch);
             copySo(buffer, zipfile.getInputStream(entry), fos);

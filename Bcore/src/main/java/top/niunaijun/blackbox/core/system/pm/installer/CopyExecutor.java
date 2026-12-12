@@ -13,6 +13,29 @@ import top.niunaijun.blackbox.utils.NativeUtils;
 
 public class CopyExecutor implements Executor {
 
+    /** Real cause of the last copy failure, for install error reporting. */
+    public static volatile String lastError;
+
+    /**
+     * Copy over a previous install. The installed base.apk is marked
+     * read-only after install, so a plain copy on re-import/reinstall
+     * failed with Permission denied and the whole install reported the
+     * generic "install apk error" (NikGapps re-import: 4 previously
+     * installed packages all failed). Make the destination writable and
+     * remove it first so replace/upgrade in place works.
+     */
+    private static void replaceCopy(File origFile, File newFile) throws IOException {
+        FileUtils.mkdirs(newFile.getParentFile());
+        if (newFile.exists()) {
+            newFile.setWritable(true);
+            if (!newFile.delete()) {
+                throw new IOException("cannot replace existing " + newFile.getAbsolutePath());
+            }
+        }
+        FileUtils.copyFile(origFile, newFile);
+        newFile.setReadOnly();
+    }
+
     @Override
     public int exec(BPackageSettings ps, InstallOption option, int userId) {
         try {
@@ -23,6 +46,7 @@ public class CopyExecutor implements Executor {
             }
         } catch (Exception e) {
             e.printStackTrace();
+            lastError = "copyNativeLib " + ps.pkg.packageName + ": " + e;
             return -1;
         }
         if (option.isFlag(InstallOption.FLAG_VIRTUAL_SYSTEM)) {
@@ -32,12 +56,12 @@ public class CopyExecutor implements Executor {
             File origFile = new File(ps.pkg.baseCodePath);
             File newFile = BEnvironment.getPrivAppBaseApk(ps.pkg.packageName);
             try {
-                FileUtils.mkdirs(newFile.getParentFile());
-                FileUtils.copyFile(origFile, newFile);
-                newFile.setReadOnly();
+                replaceCopy(origFile, newFile);
                 ps.pkg.baseCodePath = newFile.getAbsolutePath();
             } catch (IOException e) {
                 e.printStackTrace();
+                lastError = "copy priv-app apk " + ps.pkg.packageName
+                        + " -> " + newFile.getAbsolutePath() + ": " + e;
                 return -1;
             }
         } else if (option.isFlag(InstallOption.FLAG_STORAGE)) {
@@ -46,14 +70,19 @@ public class CopyExecutor implements Executor {
             File newFile = BEnvironment.getBaseApkDir(ps.pkg.packageName);
             try {
                 if (option.isFlag(InstallOption.FLAG_URI_FILE)) {
+                    if (newFile.exists()) {
+                        newFile.setWritable(true);
+                        newFile.delete();
+                    }
                     boolean b = FileUtils.renameTo(origFile, newFile);
                     if (!b) {
-                        FileUtils.copyFile(origFile, newFile);
+                        replaceCopy(origFile, newFile);
+                    } else {
+                        newFile.setReadOnly();
                     }
                 } else {
-                    FileUtils.copyFile(origFile, newFile);
+                    replaceCopy(origFile, newFile);
                 }
-                newFile.setReadOnly();
                 
                 ps.pkg.baseCodePath = newFile.getAbsolutePath();
             } catch (IOException e) {

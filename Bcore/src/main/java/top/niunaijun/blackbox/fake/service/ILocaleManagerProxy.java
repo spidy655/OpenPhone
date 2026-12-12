@@ -1,0 +1,100 @@
+package top.niunaijun.blackbox.fake.service;
+
+import android.content.Context;
+import android.os.IBinder;
+import android.os.LocaleList;
+
+import java.lang.reflect.Method;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+import black.android.os.BRServiceManager;
+import top.niunaijun.blackbox.fake.hook.BinderInvocationStub;
+import top.niunaijun.blackbox.fake.hook.MethodHook;
+import top.niunaijun.blackbox.fake.hook.ProxyMethod;
+import top.niunaijun.blackbox.utils.Reflector;
+import top.niunaijun.blackbox.utils.Slog;
+
+/**
+ * Guest locale manager. Without this, guest apps that set/read per-app
+ * locales (Play Store: setApplicationLocales / getApplicationLocales)
+ * hit the host LocaleManagerService as the host uid and die with
+ * SecurityException (CHANGE_CONFIGURATION / READ_APP_SPECIFIC_LOCALES).
+ * Keep per-package guest locales in memory and answer locally; the host
+ * is never touched.
+ */
+public class ILocaleManagerProxy extends BinderInvocationStub {
+    public static final String TAG = "LocaleManagerProxy";
+    private static final Map<String, LocaleList> sGuestLocales = new ConcurrentHashMap<>();
+
+    public ILocaleManagerProxy() {
+        super(BRServiceManager.get().getService(Context.LOCALE_SERVICE));
+    }
+
+    @Override
+    protected Object getWho() {
+        IBinder binder = BRServiceManager.get().getService(Context.LOCALE_SERVICE);
+        if (binder == null) {
+            Slog.e(TAG, "Failed to get LOCALE_SERVICE binder");
+            return null;
+        }
+        try {
+            return Reflector.on("android.app.ILocaleManager$Stub").call("asInterface", binder);
+        } catch (Exception e) {
+            Slog.e(TAG, "Failed to get ILocaleManager interface", e);
+            return null;
+        }
+    }
+
+    @Override
+    protected void inject(Object baseInvocation, Object proxyInvocation) {
+        replaceSystemService(Context.LOCALE_SERVICE);
+    }
+
+    @Override
+    public boolean isBadEnv() {
+        return false;
+    }
+
+    private static String packageArg(Object[] args) {
+        if (args != null) {
+            for (Object arg : args) {
+                if (arg instanceof String) return (String) arg;
+            }
+        }
+        return "";
+    }
+
+    @ProxyMethod("getApplicationLocales")
+    public static class GetApplicationLocales extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) {
+            LocaleList locales = sGuestLocales.get(packageArg(args));
+            return locales != null ? locales : LocaleList.getEmptyLocaleList();
+        }
+    }
+
+    @ProxyMethod("setApplicationLocales")
+    public static class SetApplicationLocales extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) {
+            if (args != null) {
+                for (Object arg : args) {
+                    if (arg instanceof LocaleList) {
+                        sGuestLocales.put(packageArg(args), (LocaleList) arg);
+                        break;
+                    }
+                }
+            }
+            return null;
+        }
+    }
+
+    @ProxyMethod("getSystemLocales")
+    public static class GetSystemLocales extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) {
+            return LocaleList.getDefault();
+        }
+    }
+}

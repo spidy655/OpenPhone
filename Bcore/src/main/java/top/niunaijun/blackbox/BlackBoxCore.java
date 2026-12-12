@@ -1193,8 +1193,28 @@ public class BlackBoxCore extends ClientConfiguration {
      * Used for user-imported GApps (NikGapps zip).
      */
     public InstallResult installPackageAsSystem(File apk, int userId) {
-        return getBPackageManager().installPackageAsUser(
+        InstallResult result = getBPackageManager().installPackageAsUser(
                 apk.getAbsolutePath(), InstallOption.installByVirtualSystem(), userId);
+        if (result == null) {
+            return new InstallResult().installError(
+                    "install service returned null result for " + apk.getName());
+        }
+        return result;
+    }
+
+    /**
+     * Package name of an APK file, parsed from its binary manifest when
+     * the host PM cannot read it (minSdk above host SDK returns null
+     * archive info — e.g. Android 17 NikGapps GSF/overlay on Android 16).
+     */
+    public String getApkPackageName(File apk) {
+        try {
+            PackageInfo info = getPackageManager()
+                    .getPackageArchiveInfo(apk.getAbsolutePath(), 0);
+            if (info != null && info.packageName != null) return info.packageName;
+        } catch (Throwable ignored) {
+        }
+        return top.niunaijun.blackbox.utils.ApkManifestParser.parsePackageName(apk);
     }
 
     public InstallResult installPackageAsUser(Uri apk, int userId) {

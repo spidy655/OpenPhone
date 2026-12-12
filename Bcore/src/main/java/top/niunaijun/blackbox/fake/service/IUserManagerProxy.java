@@ -53,6 +53,36 @@ public class IUserManagerProxy extends BinderInvocationStub {
         }
     }
 
+    /**
+     * The guest user is always unlocked (no lockscreen / direct-boot in
+     * the virtual space). Forwarding this to the host made Play Store
+     * conclude credential-protected storage was unavailable ("Cannot
+     * access credential-protected data from direct boot").
+     */
+    @ProxyMethod("isUserUnlocked")
+    public static class IsUserUnlocked extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) {
+            return true;
+        }
+    }
+
+    @ProxyMethod("isUserUnlockingOrUnlocked")
+    public static class IsUserUnlockingOrUnlocked extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) {
+            return true;
+        }
+    }
+
+    @ProxyMethod("isUserRunning")
+    public static class IsUserRunning extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) {
+            return true;
+        }
+    }
+
     @ProxyMethod("getUsers")
     public static class getUsers extends MethodHook {
         @Override

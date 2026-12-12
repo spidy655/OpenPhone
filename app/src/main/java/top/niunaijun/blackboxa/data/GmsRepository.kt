@@ -43,6 +43,8 @@ class GmsRepository {
         mUpdateInstalledLiveData: MutableLiveData<GmsInstallBean>
     ) {
         val installResult = BlackBoxCore.get().installGms(userID)
+            ?: top.niunaijun.blackbox.entity.pm.InstallResult()
+                .installError("install service returned null result")
 
         val result = if (installResult.success) {
             getString(R.string.install_success)
@@ -89,8 +91,12 @@ class GmsRepository {
             }
             // Install framework/services before the store so first-run
             // checks inside the guest see a coherent set.
+            // Package name from the binary manifest when the host PM
+            // returns null archive info (minSdk > host SDK, e.g. Android
+            // 17 NikGapps GSF/overlay minSdk 37 on Android 16) — otherwise
+            // those two are unrecognisable and get skipped pkg=null.
             val ordered = candidates.sortedBy { (apk, _) ->
-                when (context.packageManager.getPackageArchiveInfo(apk.absolutePath, 0)?.packageName) {
+                when (BlackBoxCore.get().getApkPackageName(apk)) {
                     "com.google.android.gsf" -> 0
                     "com.google.android.gms" -> 1
                     "com.android.vending" -> 2
@@ -102,26 +108,21 @@ class GmsRepository {
                 val archiveInfo = context.packageManager
                     .getPackageArchiveInfo(apk.absolutePath, 0)
                 val pkg = archiveInfo?.packageName
-                if (pkg == null) {
-                    // Host PM returns null when minSdk > host SDK (e.g.
-                    // Android 17 NikGapps GSF/overlay minSdk 37 on an
-                    // Android 16 phone). Those were 2 of the skipped
-                    // items; install systemically anyway via the
-                    // virtual PM's own manifest parser.
+                    ?: BlackBoxCore.get().getApkPackageName(apk)
+                if (archiveInfo == null) {
                     DebugLog.log(
                         "GMS_IMPORT",
-                        "user=$userID archiveInfo=null entry=$entryName " +
+                        "user=$userID archiveInfo=null entry=$entryName pkg=$pkg " +
                             "hostSdk=${Build.VERSION.SDK_INT} " +
                             "action=install-as-system-anyway"
                     )
-                    val result = BlackBoxCore.get().installPackageAsSystem(apk, userID)
-                    if (result.success) {
-                        DebugLog.log("GMS_IMPORT", "user=$userID installed entry=$entryName system=true (archiveInfo was null)")
-                        installed++
-                    } else {
-                        DebugLog.log("GMS_IMPORT", "user=$userID failed entry=$entryName msg=${result.msg}")
-                        skipped++
-                    }
+                }
+                if (pkg == null) {
+                    DebugLog.log(
+                        "GMS_IMPORT",
+                        "user=$userID skipped=unreadable-manifest entry=$entryName"
+                    )
+                    skipped++
                     continue
                 }
                 if (!seen.add(pkg)) {
@@ -129,7 +130,7 @@ class GmsRepository {
                     skipped++
                     continue
                 }
-                if (installCandidate(context, userID, apk, entryName)) installed++ else skipped++
+                if (installCandidate(userID, apk, entryName, pkg)) installed++ else skipped++
             }
         } catch (e: Exception) {
             DebugLog.log("GMS_IMPORT", "user=$userID error=${e.javaClass.simpleName}: ${e.message}")
@@ -255,10 +256,8 @@ class GmsRepository {
         }
     }
 
-    private fun installCandidate(context: Context, userID: Int, apk: File, entryName: String): Boolean {
-        val pm = context.packageManager
-        val pkg = pm.getPackageArchiveInfo(apk.absolutePath, 0)?.packageName
-        if (pkg == null || !BlackBoxCore.get().isGooglePackage(pkg)) {
+    private fun installCandidate(userID: Int, apk: File, entryName: String, pkg: String): Boolean {
+        if (!BlackBoxCore.get().isGooglePackage(pkg)) {
             DebugLog.log("GMS_IMPORT", "user=$userID skipped=not-google-package pkg=$pkg entry=$entryName")
             return false
         }
@@ -267,6 +266,10 @@ class GmsRepository {
             return false
         }
         val result = BlackBoxCore.get().installPackageAsSystem(apk, userID)
+        if (result == null) {
+            DebugLog.log("GMS_IMPORT", "user=$userID failed pkg=$pkg msg=install service returned null result")
+            return false
+        }
         return if (result.success) {
             DebugLog.log("GMS_IMPORT", "user=$userID installed pkg=$pkg system=true privApp=system/priv-app/$pkg/base.apk")
             true

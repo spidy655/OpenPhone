@@ -410,10 +410,18 @@ int main(int argc, char **argv) {
             command = joined_cmd;
             break;
         } else if (strcmp(a, "-v") == 0 || strcmp(a, "--version") == 0) {
-            printf("OpenPhone virtual su 2.0\n");
+            /* Widely-accepted Magisk format "<version>:MAGISK".
+             * MiXplorer probes root with exactly `su -v` and never
+             * proceeded past it when we answered a free-form string
+             * ("OpenPhone virtual su 2.0") it could not parse. */
+            printf("30.6:MAGISK\n");
+            fflush(stdout);
+            log_line("version-probe argv=%s stdout=30.6:MAGISK exit=0", a);
             return 0;
         } else if (strcmp(a, "-V") == 0) {
-            printf("200\n");
+            printf("30600\n");
+            fflush(stdout);
+            log_line("version-probe argv=%s stdout=30600 exit=0", a);
             return 0;
         } else if (strcmp(a, "-h") == 0 || strcmp(a, "--help") == 0) {
             printf("usage: su [-c command] [user]\n");

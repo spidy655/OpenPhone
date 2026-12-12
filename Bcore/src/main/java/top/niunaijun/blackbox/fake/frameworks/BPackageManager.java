@@ -515,11 +515,17 @@ public class BPackageManager extends BlackManager<IBPackageManagerService> {
                 }
             }
             
-            return getService().installPackageAsUser(file, option, userId);
+            InstallResult result = getService().installPackageAsUser(file, option, userId);
+            if (result == null) {
+                return new InstallResult().installError(
+                        "install service returned null result for " + file);
+            }
+            return result;
         } catch (RemoteException e) {
             crash(e);
+            return new InstallResult().installError(
+                    "install RemoteException: " + e.getMessage());
         }
-        return null;
     }
 
     public List<ApplicationInfo> getInstalledApplications(int flags, int userId) {

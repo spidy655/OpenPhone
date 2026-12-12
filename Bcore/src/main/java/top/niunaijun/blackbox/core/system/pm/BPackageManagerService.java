@@ -717,7 +717,10 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
 
             int i = BPackageInstallerService.get().installPackageAsUser(bPackageSettings, userId);
             if (i < 0) {
-                return result.installError("install apk error.");
+                String cause = top.niunaijun.blackbox.core.system.pm.installer.CopyExecutor.lastError;
+                return result.installError(aPackage.packageName,
+                        "install apk error (executor=" + i + ")"
+                                + (cause != null ? ": " + cause : ""));
             }
             synchronized (mPackages) {
                 bPackageSettings.setInstalled(true, userId);
@@ -730,6 +733,10 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
             return result;
         } catch (Throwable t) {
             t.printStackTrace();
+            // Never fall through with the default success=true result.
+            result.installError(result.packageName,
+                    "install exception: " + t.getClass().getSimpleName()
+                            + ": " + t.getMessage());
         } finally {
             if (apkFile != null && option.isFlag(InstallOption.FLAG_URI_FILE)) {
                 FileUtils.deleteDir(apkFile);

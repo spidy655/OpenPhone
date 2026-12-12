@@ -69,6 +69,10 @@ public class GmsCore {
                 continue;
             }
             InstallResult installResult = blackBoxCore.installPackageAsUser(packageName, userId);
+            if (installResult == null) {
+                return new InstallResult().installError(packageName,
+                        "install service returned null result");
+            }
             if (!installResult.success) {
                 return installResult;
             }

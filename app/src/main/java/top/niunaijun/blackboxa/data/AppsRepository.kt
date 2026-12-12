@@ -400,6 +400,11 @@ class AppsRepository {
                         blackBoxCore.installPackageAsUser(source, userId)
                     }
 
+            if (installResult == null) {
+                DebugLog.log("ENGINE_ERROR", "where=install error=install service returned null result source=$source")
+                resultLiveData.postValue("Installation failed: install service returned null result")
+                return
+            }
             DebugLog.log("GUEST_INSTALL", "instance=$userId pkg=${installResult.packageName} success=${installResult.success} msg=${installResult.msg}")
             if (installResult.success) {
                 updateAppSortList(userId, installResult.packageName, true)
