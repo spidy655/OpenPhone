@@ -148,12 +148,12 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     }
 
     @Override
-    public boolean transact(int code, @androidx.annotation.NonNull android.os.Parcel data,
+    protected boolean onTransact(int code, @androidx.annotation.NonNull android.os.Parcel data,
                             @androidx.annotation.Nullable android.os.Parcel reply, int flags)
             throws android.os.RemoteException {
         Method method = txMethods().get(code);
         if (method == null || !hasMethodHook(method.getName())) {
-            return super.transact(code, data, reply, flags);
+            return transactBase(code, data, reply, flags);
         }
         Object[] args = null;
         try {
@@ -254,7 +254,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
                     top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_PROXY",
                             "package transact " + method.getName()
                                     + " delegating to host binder");
-                    boolean ok = super.transact(code, data, reply, flags);
+                    boolean ok = transactBase(code, data, reply, flags);
                     if (reply != null) reply.setDataPosition(0);
                     return ok;
                 } catch (Throwable delegateError) {
@@ -665,7 +665,17 @@ public class IPackageManagerProxy extends BinderInvocationStub {
                     "package getApplicationInfo(hook) pkg=" + packageName
                             + " result=" + (applicationInfo == null ? "null"
                                     : applicationInfo.getClass().getName()
-                                            + " nativeLib=" + applicationInfo.nativeLibraryDir));
+                                            + " nativeLib=" + applicationInfo.nativeLibraryDir
+                                            + " sourceDir=" + applicationInfo.sourceDir
+                                            + " dataDir=" + applicationInfo.dataDir
+                                            + " uid=" + applicationInfo.uid
+                                            + " myUid=" + android.os.Process.myUid()
+                                            + " flags=" + applicationInfo.flags
+                                            + " process=" + applicationInfo.processName
+                                            + " className=" + applicationInfo.className
+                                            + " metaData=" + (applicationInfo.metaData == null
+                                                    ? "null" : applicationInfo.metaData.keySet())
+                                            + " targetSdk=" + applicationInfo.targetSdkVersion));
             if (applicationInfo != null) {
                 return applicationInfo;
             }

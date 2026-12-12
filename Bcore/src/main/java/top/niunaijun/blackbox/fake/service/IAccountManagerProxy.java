@@ -48,6 +48,24 @@ public class IAccountManagerProxy extends BinderInvocationStub {
     @Override
     public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
         Slog.d(TAG, "call " + method.getName());
+        // Sign-in trace: AccountPicker resumed but no addAccount
+        // line ever appeared (2026-12-12). Log every account call
+        // with its string args so the picker flow is visible.
+        try {
+            StringBuilder sb = new StringBuilder();
+            if (args != null) {
+                for (Object a : args) {
+                    if (a instanceof String) sb.append(' ').append(a);
+                    else if (a instanceof String[])
+                        sb.append(' ').append(java.util.Arrays.toString((String[]) a));
+                    else if (a instanceof Boolean || a instanceof Integer)
+                        sb.append(' ').append(a);
+                }
+            }
+            top.niunaijun.blackbox.core.GuestRoot.logVerbose("GMS_ACCOUNT",
+                    "IAccountManager." + method.getName() + sb);
+        } catch (Throwable ignored) {
+        }
         return super.invoke(proxy, method, args);
     }
 

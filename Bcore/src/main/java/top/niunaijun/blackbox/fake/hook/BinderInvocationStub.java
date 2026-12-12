@@ -14,7 +14,7 @@ import java.util.Map;
 import black.android.os.BRServiceManager;
 
 
-public abstract class BinderInvocationStub extends ClassInvocationStub implements IBinder {
+public abstract class BinderInvocationStub extends ClassInvocationStub {
     private IBinder mBaseBinder;
     private String mDescriptorOverride;
     /** Key services logged individually; the rest are summarised in
@@ -36,9 +36,9 @@ public abstract class BinderInvocationStub extends ClassInvocationStub implement
 
     @Nullable
     @Override
-    public String getInterfaceDescriptor() throws RemoteException {
+    public String getInterfaceDescriptor() {
         if (mDescriptorOverride != null) return mDescriptorOverride;
-        return mBaseBinder != null ? mBaseBinder.getInterfaceDescriptor() : null;
+        return baseInterfaceDescriptor();
     }
 
     /** Pin the AIDL descriptor this binder answers to. Required for
@@ -52,6 +52,9 @@ public abstract class BinderInvocationStub extends ClassInvocationStub implement
      * for this IBinder implementation. */
     protected final void setInterfaceDescriptor(String descriptor) {
         mDescriptorOverride = descriptor;
+        // Real Binder now: also attach so INTERFACE_TRANSACTION and
+        // native binder identity report the same descriptor.
+        try { attachInterface(null, descriptor); } catch (Throwable ignored) { }
     }
 
     protected final String baseInterfaceDescriptor() {
@@ -150,8 +153,19 @@ public abstract class BinderInvocationStub extends ClassInvocationStub implement
         if (mBaseBinder != null) mBaseBinder.dumpAsync(fd, args);
     }
 
+    /** Binder.transact() is final and dispatches here. Default:
+     * delegate the parcel to the host service binder. Subclasses
+     * that intercept (IPackageManagerProxy) override onTransact. */
     @Override
-    public boolean transact(int code, @NonNull Parcel data, @Nullable Parcel reply, int flags) throws RemoteException {
+    protected boolean onTransact(int code, @NonNull Parcel data,
+                                 @Nullable Parcel reply, int flags)
+            throws RemoteException {
+        return transactBase(code, data, reply, flags);
+    }
+
+    protected final boolean transactBase(int code, Parcel data,
+                                         Parcel reply, int flags)
+            throws RemoteException {
         return mBaseBinder != null && mBaseBinder.transact(code, data, reply, flags);
     }
 

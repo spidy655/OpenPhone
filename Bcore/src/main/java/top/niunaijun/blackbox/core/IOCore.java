@@ -136,10 +136,23 @@ public class IOCore {
     private static String extractLibFromApk(File vroot, String pkg, String rest) {
         try {
             if (rest.contains("..")) return null;
-            File[] apks = {
-                    new File(vroot, "data/app/" + pkg + "/base.apk"),
-                    new File(vroot, "system/priv-app/" + pkg + "/base.apk"),
-            };
+            java.util.List<File> apkList = new java.util.ArrayList<>();
+            apkList.add(new File(vroot, "data/app/" + pkg + "/base.apk"));
+            apkList.add(new File(vroot, "system/priv-app/" + pkg + "/base.apk"));
+            // Cloned-from-host apps (MT, MiXplorer) have no guest
+            // base.apk copy: their sourceDir is the host install
+            // path, and extraction missed every time (lib-path
+            // resolve FAILED in phone log 2026-12-12).
+            try {
+                android.content.pm.ApplicationInfo ai = BlackBoxCore
+                        .getBPackageManager().getApplicationInfo(pkg, 0,
+                                BlackBoxCore.getUserId());
+                if (ai != null && ai.sourceDir != null) {
+                    apkList.add(new File(ai.sourceDir));
+                }
+            } catch (Throwable ignored) {
+            }
+            File[] apks = apkList.toArray(new File[0]);
             String[] entries = {
                     "lib/arm64-v8a/" + rest, "lib/arm64/" + rest,
                     "lib/armeabi-v7a/" + rest, "lib/x86_64/" + rest,
@@ -174,6 +187,62 @@ public class IOCore {
         } catch (Throwable ignored) {
         }
         return null;
+    }
+
+    /** Extract lib/<abi>/*.so from the app's APK into
+     * <vroot>/data/app/<pkg>/lib/ (only missing files), so the su
+     * shell's native lib-path resolver finds root helpers. */
+    static void ensureGuestLibsExtracted(String pkg, ApplicationInfo ai) {
+        try {
+            if (ai == null || ai.sourceDir == null) return;
+            File apk = new File(ai.sourceDir);
+            if (!apk.isFile()) return;
+            File libDir = new File(BEnvironment.getVirtualRoot(),
+                    "data/app/" + pkg + "/lib");
+            int extracted = 0, present = 0;
+            try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(apk)) {
+                java.util.Enumeration<? extends java.util.zip.ZipEntry> en =
+                        zip.entries();
+                while (en.hasMoreElements()) {
+                    java.util.zip.ZipEntry e = en.nextElement();
+                    String name = e.getName();
+                    if (e.isDirectory() || !name.startsWith("lib/")
+                            || !name.endsWith(".so")) continue;
+                    String[] seg = name.split("/");
+                    if (seg.length != 3) continue;
+                    if (!seg[1].equals("arm64-v8a")
+                            && !seg[1].equals("armeabi-v7a")) continue;
+                    File out = new File(libDir, seg[2]);
+                    if (out.isFile() && out.length() == e.getSize()) {
+                        present++;
+                        continue;
+                    }
+                    libDir.mkdirs();
+                    File tmp = new File(out.getAbsolutePath() + ".tmp");
+                    try (java.io.InputStream in = zip.getInputStream(e);
+                         java.io.OutputStream os =
+                                 new java.io.FileOutputStream(tmp)) {
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+                    }
+                    out.setWritable(true);
+                    if (tmp.renameTo(out)) {
+                        out.setExecutable(true, false);
+                        out.setReadable(true, false);
+                        extracted++;
+                    } else {
+                        tmp.delete();
+                    }
+                }
+            }
+            GuestRoot.logVerbose("ROOT", "guest libs pkg=" + pkg
+                    + " extracted=" + extracted + " present=" + present
+                    + " dir=" + libDir.getAbsolutePath());
+        } catch (Throwable t) {
+            GuestRoot.logEvent("ROOT", "guest libs extract FAILED pkg="
+                    + pkg + " error=" + t);
+        }
     }
 
     public String redirectPath(String path) {
@@ -298,6 +367,13 @@ public class IOCore {
             }
             if (rootOn) {
                 guestRoot(rule, guestUserId, packageName);
+                // Root helpers (MiXplorer libmixr.so --daemon) are
+                // exec'd inside the su shell, where only the native
+                // su resolver runs and it cannot unzip. Pre-extract
+                // this app's native libs into the guest lib dir so
+                // that resolver finds them (self-test passed while
+                // the real guest exec still got exit 127).
+                ensureGuestLibsExtracted(packageName, packageInfo);
             } else {
                 hideRoot(rule);
                 GuestRoot.logEvent("SU_DENY",

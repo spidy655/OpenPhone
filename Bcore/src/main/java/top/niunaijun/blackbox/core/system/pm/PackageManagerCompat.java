@@ -304,6 +304,9 @@ public class PackageManagerCompat {
         if ((flags & PackageManager.GET_META_DATA) != 0) {
             ai.metaData = p.mAppMetaData;
         }
+        // Never hand out a null metaData: bind and native protect
+        // libs (MT libmtprotect) read it without a flags check.
+        if (ai.metaData == null) ai.metaData = new android.os.Bundle();
         ai.dataDir = BEnvironment.getDataDir(ai.packageName, userId).getAbsolutePath();
         if (p.installOption.isFlag(InstallOption.FLAG_VIRTUAL_SYSTEM)) {
             // System (priv-app) package inside the virtual space:

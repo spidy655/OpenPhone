@@ -194,6 +194,23 @@ static char *resolve_lib_path(const char *s, size_t *consumed) {
             return strdup(cand);
         }
     }
+    /* Cloned-from-host apps: the host-style path itself may exist
+     * (host extracted the lib). Exec'ing that file is fine; its
+     * arguments still go through guest translation. */
+    {
+        size_t olen = (q + rlen) - s;
+        char orig[1600];
+        if (olen < sizeof(orig)) {
+            memcpy(orig, s, olen); orig[olen] = '\0';
+            struct stat st;
+            if (stat(orig, &st) == 0 && (st.st_mode & S_IXUSR)) {
+                if (verbose_on())
+                    log_line("lib-path resolve pkg=%s resolved=%s (host-original)", dir, orig);
+                *consumed = olen;
+                return strdup(orig);
+            }
+        }
+    }
     if (verbose_on())
         log_line("lib-path resolve FAILED pkg=%s file=%s vroot=%s", dir, rest, g_vroot);
     return NULL;

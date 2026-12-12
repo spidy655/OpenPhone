@@ -12,7 +12,18 @@ import java.util.Map;
 import top.niunaijun.blackbox.utils.MethodParameterUtils;
 
 
-public abstract class ClassInvocationStub implements InvocationHandler, IInjectHook {
+/**
+ * Extends android.os.Binder (not just IBinder): guest code writes
+ * our service binders into Parcels (writeStrongBinder) for IPC
+ * callbacks; a plain IBinder implementation is not a Binder object,
+ * so Parcel marshaling produced a null native binder
+ * ("ibinderForJavaObject: ... is not a Binder object" /
+ * "Native binder in markForBinder is null", spammed through GMS/MT
+ * logs 2026-12-12) and every such callback silently broke. A real
+ * Binder subclass marshals correctly in-process and cross-process.
+ */
+public abstract class ClassInvocationStub extends android.os.Binder
+        implements InvocationHandler, IInjectHook {
     public static final String TAG = ClassInvocationStub.class.getSimpleName();
 
     private final Map<String, MethodHook> mMethodHookMap = new HashMap<>();
