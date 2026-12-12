@@ -135,6 +135,29 @@ public class GuestRoot {
         logEvent("GUEST_ROOT", "package=" + packageName + " user=" + userId + " enabled=" + enabled);
     }
 
+    /**
+     * Libc file hooks (open/stat/access/readlink) in guest processes.
+     *
+     * DEFAULT OFF. With them on, guest apps stopped binding at all on
+     * the 2026-12-12 phone test (every process died right after
+     * enableRedirect), so they are opt-in: write "1" into
+     * <virtualRoot>/system/native-fs-hooks.conf to enable them for
+     * native root-probe consistency testing.
+     */
+    public static boolean nativeFsHooks() {
+        try {
+            File f = new File(BEnvironment.getSystemDir(), "native-fs-hooks.conf");
+            if (f.exists()) {
+                try (BufferedReader r = new BufferedReader(new FileReader(f))) {
+                    String line = r.readLine();
+                    if (line != null && "1".equals(line.trim())) return true;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
     /** Directory holding the virtual su, put first on PATH for root apps. */
     public static File rootBinDir() {
         return new File(BEnvironment.getVirtualRoot(), "rootbin");

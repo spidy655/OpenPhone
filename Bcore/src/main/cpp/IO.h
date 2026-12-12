@@ -39,6 +39,19 @@ public:
      */
     static const char *redirectPathBuf(const char *__path, char *buf, size_t len);
 
+    /*
+     * Conservative translation for the libc hooks. Applying the full
+     * guest rule set to EVERY native open/stat broke guest start-up
+     * (ART and the classloader touch host paths constantly). Only these
+     * are translated here:
+     *   - guest-presented native lib paths (resolveGuestLibPath)
+     *   - su / Magisk / /data/adb root artefacts (so native root probes
+     *     agree with the Java side)
+     *   - /proc/self/{maps,status} snapshots
+     * Everything else is passed through untouched.
+     */
+    static const char *redirectPathBufNarrow(const char *__path, char *buf, size_t len);
+
     /* Drop every rule (new guest bind in the same process). */
     static void clearRules();
 

@@ -441,15 +441,11 @@ void ExecHook::init(JNIEnv *env) {
         }
     }
 
-    /* Exec hooks are installed for EVERY guest process, root on or
-     * off. Root-off apps need them too: without translation a bare
-     * `su` from MT Manager runs the HOST's real su (Magisk prompt, a
-     * hang, or a real root shell with untranslated paths). With root
-     * off, IO::redirectExecPath maps su to a non-existent "-fake"
-     * path, so exec fails exactly like on an unrooted phone.
-     * Installing unconditionally also removes the one-shot bug where a
-     * process first bound root-off never got exec hooks at all. */
-    if (!execHooksInstalled) {
+    /* Exec hooks only for root-enabled guests, as before: with them
+     * installed in every guest process, apps that were fine without
+     * translation started dying during bind. Root-off guests keep the
+     * original behaviour (no exec hook at all). */
+    if (rootOn && !execHooksInstalled) {
         execHooksInstalled = true;
         ALOGD("ExecHook: installing exec hooks (guest root %s)", rootOn ? "on" : "off");
         hook_one(handle, "execve", (void *) new_execve, (void **) &orig_execve);

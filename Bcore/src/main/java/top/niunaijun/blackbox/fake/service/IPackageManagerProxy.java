@@ -453,10 +453,10 @@ public class IPackageManagerProxy extends BinderInvocationStub {
 
     @Override
     public boolean isBadEnv() {
-        // Was hard-coded false, so the "package service got replaced
-        // again" recovery in HookManager.checkAll() never ran and the
-        // guest silently kept talking to the HOST package manager.
-        return isServiceReplaced("package");
+        // Kept false: re-injecting the package proxy whenever the
+        // ServiceManager cache no longer holds this instance caused a
+        // second proxy generation during guest start-up.
+        return false;
     }
 
     @Override

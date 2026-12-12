@@ -25,7 +25,6 @@
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
-#include <string>
 #include <errno.h>
 #include <unistd.h>
 
@@ -55,62 +54,12 @@ static opendir_fn orig_opendir = nullptr;
 #define PATH_BUF 4096
 
 static inline const char *tr(const char *path, char *buf) {
-    return IO::redirectPathBuf(path, buf, PATH_BUF);
-}
-
-/*
- * /proc/self/{maps,status} rules point at a sanitised copy inside the
- * virtual root. A copy written once at bind time is stale: the guest
- * Application and its own native libs load afterwards, so a native
- * anti-virtualisation check (MT Manager's libmtprotect) would still see
- * the host package and abort. Regenerate the copy from the live file on
- * every open so the sanitised view always matches the real process.
- */
-static bool isProcSnapshot(const char *path) {
-    if (path == nullptr) return false;
-    size_t len = strlen(path);
-    if (len >= 4 && strcmp(path + len - 4, "maps") == 0) return true;
-    if (len >= 6 && strcmp(path + len - 6, "status") == 0) return true;
-    return false;
-}
-
-static void refresh_proc_snapshot(const char *realPath, const char *snapshotPath) {
-    const char *hostPkg = getenv("OPENPHONE_HOST_PKG");
-    const char *guestPkg = getenv("OPENPHONE_GUEST_PKG");
-    if (!hostPkg || !hostPkg[0] || !guestPkg || !guestPkg[0]) return;
-    if (orig_open == nullptr) return;
-
-    int in = orig_open(realPath, O_RDONLY);
-    if (in < 0) return;
-    std::string content;
-    char chunk[8192];
-    ssize_t n;
-    while ((n = read(in, chunk, sizeof(chunk))) > 0) content.append(chunk, (size_t) n);
-    close(in);
-
-    const std::string host(hostPkg), guest(guestPkg), blackbox("/blackbox/"), data("/data/");
-    size_t pos;
-    while ((pos = content.find(host)) != std::string::npos) content.replace(pos, host.size(), guest);
-    while ((pos = content.find(blackbox)) != std::string::npos) content.replace(pos, blackbox.size(), data);
-
-    int out = orig_open(snapshotPath, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    if (out < 0) return;
-    ssize_t ignored = write(out, content.data(), content.size());
-    (void) ignored;
-    close(out);
-}
-
-static const char *tr_snapshot(const char *path, char *buf) {
-    const char *real = tr(path, buf);
-    if (real != path && isProcSnapshot(path)) {
-        refresh_proc_snapshot(path, real);
-    }
-    return real;
+    return IO::redirectPathBufNarrow(path, buf, PATH_BUF);
 }
 
 static int new_open(const char *pathname, int flags, ...) {
     char buf[PATH_BUF];
-    const char *real = tr_snapshot(pathname, buf);
+    const char *real = tr(pathname, buf);
     mode_t mode = 0;
     if (flags & O_CREAT) {
         va_list args;
@@ -123,7 +72,7 @@ static int new_open(const char *pathname, int flags, ...) {
 
 static int new_open64(const char *pathname, int flags, ...) {
     char buf[PATH_BUF];
-    const char *real = tr_snapshot(pathname, buf);
+    const char *real = tr(pathname, buf);
     mode_t mode = 0;
     if (flags & O_CREAT) {
         va_list args;
@@ -136,7 +85,7 @@ static int new_open64(const char *pathname, int flags, ...) {
 
 static int new_openat(int dirfd, const char *pathname, int flags, ...) {
     char buf[PATH_BUF];
-    const char *real = tr_snapshot(pathname, buf);
+    const char *real = tr(pathname, buf);
     mode_t mode = 0;
     if (flags & O_CREAT) {
         va_list args;
@@ -149,7 +98,7 @@ static int new_openat(int dirfd, const char *pathname, int flags, ...) {
 
 static int new_openat64(int dirfd, const char *pathname, int flags, ...) {
     char buf[PATH_BUF];
-    const char *real = tr_snapshot(pathname, buf);
+    const char *real = tr(pathname, buf);
     mode_t mode = 0;
     if (flags & O_CREAT) {
         va_list args;
@@ -215,6 +164,14 @@ static void hook_sym(void *handle, const char *name, void *replacement, void **o
 
 void FileSystemHook::init() {
     ALOGD("FileSystemHook: Initializing file system hooks");
+
+    /* Kill switch: OPENPHONE_NATIVE_FS_HOOKS=0 disables the libc hooks
+     * entirely (they are new and only needed for native root probes). */
+    const char *enabled = getenv("OPENPHONE_NATIVE_FS_HOOKS");
+    if (enabled != nullptr && strcmp(enabled, "0") == 0) {
+        ALOGD("FileSystemHook: disabled by OPENPHONE_NATIVE_FS_HOOKS=0");
+        return;
+    }
 
     void *handle = xdl_open("libc.so", XDL_DEFAULT);
     if (!handle) {

@@ -390,6 +390,8 @@ public class IOCore {
                 android.system.Os.setenv("OPENPHONE_GUEST_ROOT", rootOn ? "1" : "0", true);
                 android.system.Os.setenv("OPENPHONE_GUEST_PKG", packageName, true);
                 android.system.Os.setenv("OPENPHONE_HOST_PKG", BlackBoxCore.getHostPkg(), true);
+                android.system.Os.setenv("OPENPHONE_NATIVE_FS_HOOKS",
+                        GuestRoot.nativeFsHooks() ? "1" : "0", true);
                 android.system.Os.setenv("OPENPHONE_GUEST_USER", String.valueOf(guestUserId), true);
                 android.system.Os.setenv("OPENPHONE_VROOT",
                         BEnvironment.getVirtualRoot().getAbsolutePath(), true);
@@ -556,11 +558,10 @@ public class IOCore {
      * If MT still aborts, [GUEST_EXIT] callerLib names the checker.
      */
     private void guestIdentity(Map<String, String> rule, String packageName) {
-        // Applies to every guest app (it used to be MT Manager only):
-        // the native open() hook now regenerates these files on each
-        // read, so the sanitised view stays in sync with the live
-        // process instead of being a bind-time snapshot that still
-        // named the host package.
+        // MT Manager only: redirecting /proc/self/{maps,status} for every
+        // guest app is not needed and ART reads those files during
+        // start-up, so a stale or partial snapshot can break binding.
+        if (!"bin.mt.plus".equals(packageName)) return;
         try {
             int pid = Process.myPid();
             File dir = BEnvironment.getProcDir(pid);

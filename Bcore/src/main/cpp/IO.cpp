@@ -234,6 +234,71 @@ const char *IO::redirectPathBuf(const char *__path, char *buf, size_t len) {
     return buf;
 }
 
+/* Root artefacts only: these are the paths native root checkers probe
+ * (access/stat/open), and they must answer the same as the Java side. */
+static bool isRootArtifactRule(const char *target) {
+    return strstr(target, "/su") != nullptr
+        || strstr(target, "magisk") != nullptr
+        || strstr(target, "Magisk") != nullptr
+        || strstr(target, "/data/adb") != nullptr
+        || strstr(target, "Superuser") != nullptr
+        || strstr(target, "supersu") != nullptr;
+}
+
+static bool isProcSnapshotPath(const char *path) {
+    size_t len = strlen(path);
+    if (len >= 4 && strcmp(path + len - 4, "maps") == 0) return true;
+    if (len >= 6 && strcmp(path + len - 6, "status") == 0) return true;
+    return false;
+}
+
+const char *IO::redirectPathBufNarrow(const char *__path, char *buf, size_t len) {
+    if (__path == nullptr || buf == nullptr || len == 0) {
+        return __path;
+    }
+    if (g_redirectDepth > 0) {
+        return __path;
+    }
+    RedirectScope scope;
+
+    if (const char *lib = resolveGuestLibPath(__path)) {
+        if (strlen(lib) < len) {
+            snprintf(buf, len, "%s", lib);
+            return buf;
+        }
+        return __path;
+    }
+    if (isAlreadyRealPath(__path)) {
+        return __path;
+    }
+
+    const RelocateInfo *best = nullptr;
+    size_t bestLen = 0;
+    for (auto &info : relocate_rule) {
+        size_t rlen = strlen(info.targetPath);
+        if (rlen <= bestLen) continue;
+        if (strncmp(__path, info.targetPath, rlen) != 0) continue;
+        char next = __path[rlen];
+        if (next != '\0' && next != '/') continue;
+        best = &info;
+        bestLen = rlen;
+    }
+    if (best == nullptr) {
+        return __path;
+    }
+    bool procSnapshot = isProcSnapshotPath(__path)
+            && strncmp(best->targetPath, "/proc/", 6) == 0;
+    if (!procSnapshot && !isRootArtifactRule(best->targetPath)) {
+        return __path;
+    }
+    const char *suffix = __path + bestLen;
+    if (strlen(best->relocatePath) + strlen(suffix) + 1 > len) {
+        return __path;
+    }
+    snprintf(buf, len, "%s%s", best->relocatePath, suffix);
+    return buf;
+}
+
 void IO::clearRules() {
     for (auto &info : relocate_rule) {
         free((void *) info.targetPath);

@@ -3,6 +3,8 @@
 
 
 #include <IO.h>
+#include <cstdlib>
+#include <cstring>
 #include "UnixFileSystemHook.h"
 #import "JniHook/JniHook.h"
 #include "BaseHook.h"
@@ -88,14 +90,20 @@ void UnixFileSystemHook::init(JNIEnv *env) {
      * getBooleanAttributes0. Without this hook every Java-side root
      * probe (new File("/system/xbin/su").exists()) read the HOST
      * filesystem while the native side was redirected, and apps saw
-     * two different worlds. */
-    try {
+     * two different worlds.
+     *
+     * Gated behind the same kill switch as the libc hooks: it was part
+     * of the 2026-12-12 change after which no guest app bound any more. */
+    const char *fsHooks = getenv("OPENPHONE_NATIVE_FS_HOOKS");
+    bool fsHooksOn = fsHooks != nullptr && strcmp(fsHooks, "1") == 0;
+    if (fsHooksOn) try {
         JniHook::HookJniFun(env, className, "getBooleanAttributes0", "(Ljava/lang/String;)I",
                             (void *) new_getBooleanAttributes0,
                             (void **) (&orig_getBooleanAttributes0), false);
     } catch (...) {
         ALOGD("UnixFileSystemHook: Failed to hook getBooleanAttributes0, continuing without it");
     }
+
 
     try {
         JniHook::HookJniFun(env, className, "getLastModifiedTime0", "(Ljava/io/File;)J",
