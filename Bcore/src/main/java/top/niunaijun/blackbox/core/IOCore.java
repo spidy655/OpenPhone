@@ -430,7 +430,10 @@ public class IOCore {
                                         + " exists=" + nativeSu.exists()
                                         + " executable=" + nativeSu.canExecute())
                         + " rootbinSu=" + new File(GuestRoot.rootBinDir(), "su").exists()
-                        + " verbose=" + GuestRoot.isVerbose());
+                        + " verbose=" + GuestRoot.isVerbose()
+                        + " nativeFsHooks=" + GuestRoot.nativeFsHooks()
+                        + " javaPathPatched=" + javaPathPatched
+                        + " rules=" + rule.size());
                 GuestRoot.logVerbose("ROOT", "guest identity pkg=" + packageName
                         + " nativeLibraryDir=" + packageInfo.nativeLibraryDir
                         + " sourceDir=" + packageInfo.sourceDir
@@ -522,6 +525,8 @@ public class IOCore {
      * Runtime.exec()/ProcessBuilder and a bare `su` was never found in
      * <vroot>/rootbin. Patch the Java-visible map as well.
      */
+    private static volatile boolean javaPathPatched = false;
+
     private static void patchJavaPath(String rootBin) {
         try {
             Class<?> pe = Class.forName("java.lang.ProcessEnvironment");
@@ -538,6 +543,7 @@ public class IOCore {
                         cur = android.system.Os.getenv("PATH");
                     }
                     env.put("PATH", rootBin + (cur == null ? "" : ":" + cur));
+                    javaPathPatched = true;
                 } catch (Throwable ignored) {
                 }
             }

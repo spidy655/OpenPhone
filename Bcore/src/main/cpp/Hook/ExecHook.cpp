@@ -459,6 +459,10 @@ void ExecHook::init(JNIEnv *env) {
                  (void **) &orig_posix_spawnp);
     }
 
+    guest_log_line("EXEC_HOOK", rootOn
+            ? "exec hooks installed (guest root on)"
+            : "exec hooks not installed (guest root off)");
+
     /* Virtual root: native root checkers (libsu, RootBeer, MT Manager)
      * call getuid()/geteuid() and bail out when it is not 0. */
     if (rootOn && !uidHooksInstalled) {
@@ -467,6 +471,7 @@ void ExecHook::init(JNIEnv *env) {
         hook_one(handle, "geteuid", (void *) new_geteuid, (void **) &orig_geteuid);
         hook_one(handle, "getgid", (void *) new_getgid, (void **) &orig_getgid);
         hook_one(handle, "getegid", (void *) new_getegid, (void **) &orig_getegid);
+        guest_log_line("EXEC_HOOK", "uid/gid hooks installed (virtual root)");
     }
 
     xdl_close(handle);

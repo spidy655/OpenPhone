@@ -276,8 +276,13 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         // everything here disagreed with the other getters, so GMS saw
         // a half-signed-in state. Never throws: getCallingPackageName()
         // falls back instead.
-        return filterAccounts(userAccounts, Arrays.copyOf(accounts, accounts.length),
-                getCallingPackageName(), false);
+        String callingPackage = getCallingPackageName();
+        Account[] filtered = filterAccounts(userAccounts,
+                Arrays.copyOf(accounts, accounts.length), callingPackage, false);
+        GuestRoot.logVerbose("GMS_ACCOUNT", "getAccountsAsUser type=" + accountType
+                + " caller=" + callingPackage + " total=" + accounts.length
+                + " visible=" + filtered.length);
+        return filtered;
     }
 
     @Override
@@ -361,6 +366,9 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     @Override
     public boolean addAccountExplicitlyAsUser(Account account, String password, Bundle extras,
                                               String opPackageName, int userId) throws RemoteException {
+        GuestRoot.logEvent("GMS_ACCOUNT", "addAccountExplicitlyAsUser type="
+                + (account == null ? "?" : account.type) + " opPackageName=" + opPackageName
+                + " user=" + userId);
         BUserAccounts accounts = getUserAccounts(userId);
         return addAccountInternal(accounts, account, password, extras, null, opPackageName);
     }
@@ -1057,6 +1065,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
             if (opPackageName != null) {
                 setAccountVisibility(account, opPackageName,
                         AccountManager.VISIBILITY_USER_MANAGED_VISIBLE, accounts);
+                GuestRoot.logEvent("GMS_ACCOUNT", "account added name=" + account.name
+                        + " type=" + account.type + " visibleTo=" + opPackageName);
             }
         }
         saveAllAccounts();

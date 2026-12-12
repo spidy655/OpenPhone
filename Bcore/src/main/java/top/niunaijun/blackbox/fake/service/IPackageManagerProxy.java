@@ -159,6 +159,10 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             // end (or the caller's Stub$Proxy reads a stale reply) and
             // guest apps get garbage from every unhooked PM call.
             data.setDataPosition(0);
+            if (method != null) {
+                top.niunaijun.blackbox.core.GuestRoot.logVerbose("GMS_PROXY",
+                        "package transact UNHOOKED->host " + method.getName());
+            }
             boolean ok = transactBase(code, data, reply, flags);
             if (reply != null) reply.setDataPosition(0);
             return ok;

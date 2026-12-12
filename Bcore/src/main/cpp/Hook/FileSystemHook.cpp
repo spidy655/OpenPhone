@@ -27,6 +27,7 @@
 #include <cstdlib>
 #include <errno.h>
 #include <unistd.h>
+#include <time.h>
 
 typedef int (*open_fn)(const char *, int, ...);
 typedef int (*openat_fn)(int, const char *, int, ...);
@@ -53,8 +54,56 @@ static opendir_fn orig_opendir = nullptr;
 
 #define PATH_BUF 4096
 
+/* Minimal file logger for the exported debug log (same file the UI
+ * exports). open/write/close only — no malloc, no locks. */
+static void fs_log(const char *tag, const char *msg) {
+    const char *logp = getenv("OPENPHONE_DEBUG_LOG");
+    if (!logp || !logp[0]) return;
+    /* Never go through the hooked open(): this logger is called from
+     * inside the hooks. */
+    static thread_local bool inLog = false;
+    if (inLog) return;
+    inLog = true;
+    int fd = orig_open ? orig_open(logp, O_WRONLY | O_CREAT | O_APPEND, 0600)
+                       : open(logp, O_WRONLY | O_CREAT | O_APPEND, 0600);
+    if (fd < 0) {
+        inLog = false;
+        return;
+    }
+    char buf[1024];
+    struct timespec tp;
+    clock_gettime(CLOCK_REALTIME, &tp);
+    int n = snprintf(buf, sizeof(buf), "%ld.%03ld [%s] pkg=%s pid=%d %s\n",
+                     (long) tp.tv_sec, tp.tv_nsec / 1000000, tag,
+                     getenv("OPENPHONE_GUEST_PKG") ?: "?", (int) getpid(),
+                     msg ?: "");
+    if (n > 0) {
+        ssize_t ignored = write(fd, buf, n < (int) sizeof(buf) ? n : (int) sizeof(buf));
+        (void) ignored;
+    }
+    close(fd);
+    inLog = false;
+}
+
+static bool fs_verbose() {
+    const char *v = getenv("OPENPHONE_VERBOSE");
+    return v == nullptr || strcmp(v, "0") != 0;
+}
+
+static int g_translated = 0;
+
 static inline const char *tr(const char *path, char *buf) {
-    return IO::redirectPathBufNarrow(path, buf, PATH_BUF);
+    const char *real = IO::redirectPathBufNarrow(path, buf, PATH_BUF);
+    if (real != path) {
+        g_translated++;
+        if (fs_verbose()) {
+            char msg[900];
+            snprintf(msg, sizeof(msg), "translate #%d orig=%s real=%s",
+                     g_translated, path, real);
+            fs_log("FS_HOOK", msg);
+        }
+    }
+    return real;
 }
 
 static int new_open(const char *pathname, int flags, ...) {
@@ -150,15 +199,22 @@ static DIR *new_opendir(const char *pathname) {
 }
 
 static void hook_sym(void *handle, const char *name, void *replacement, void **original) {
+    char msg[256];
     void *target = xdl_sym(handle, name, nullptr);
     if (target == nullptr) {
         ALOGD("FileSystemHook: %s not found in libc", name);
+        snprintf(msg, sizeof(msg), "install %s FAILED reason=symbol-not-found", name);
+        fs_log("FS_HOOK", msg);
         return;
     }
     if (DobbyHook(target, replacement, original) == 0) {
         ALOGD("FileSystemHook: hooked %s", name);
+        snprintf(msg, sizeof(msg), "install %s ok", name);
+        fs_log("FS_HOOK", msg);
     } else {
         ALOGE("FileSystemHook: DobbyHook failed for %s", name);
+        snprintf(msg, sizeof(msg), "install %s FAILED reason=dobby", name);
+        fs_log("FS_HOOK", msg);
     }
 }
 
@@ -168,8 +224,9 @@ void FileSystemHook::init() {
     /* Kill switch: OPENPHONE_NATIVE_FS_HOOKS=0 disables the libc hooks
      * entirely (they are new and only needed for native root probes). */
     const char *enabled = getenv("OPENPHONE_NATIVE_FS_HOOKS");
-    if (enabled != nullptr && strcmp(enabled, "0") == 0) {
-        ALOGD("FileSystemHook: disabled by OPENPHONE_NATIVE_FS_HOOKS=0");
+    if (enabled == nullptr || strcmp(enabled, "1") != 0) {
+        ALOGD("FileSystemHook: not installed (opt-in)");
+        fs_log("FS_HOOK", "not installed (opt-in, set native-fs-hooks.conf to 1)");
         return;
     }
 
@@ -193,4 +250,6 @@ void FileSystemHook::init() {
     hook_sym(handle, "opendir", (void *) new_opendir, (void **) &orig_opendir);
 
     xdl_close(handle);
+    fs_log("FS_HOOK", "install complete (narrow translation: root artefacts, "
+                      "guest lib paths, /proc snapshots)");
 }
