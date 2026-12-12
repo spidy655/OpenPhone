@@ -130,7 +130,19 @@ class GmsRepository {
                     skipped++
                     continue
                 }
-                if (installCandidate(userID, apk, entryName, pkg)) installed++ else skipped++
+                // One candidate failing must never abort the rest of the
+                // set (Android 16 core: GSF installed, then an NPE on the
+                // next package stopped the whole import at 1 installed).
+                try {
+                    if (installCandidate(userID, apk, entryName, pkg)) installed++ else skipped++
+                } catch (e: Exception) {
+                    DebugLog.log(
+                        "GMS_IMPORT",
+                        "user=$userID failed pkg=$pkg entry=$entryName " +
+                            "error=${e.javaClass.simpleName}: ${e.message}"
+                    )
+                    skipped++
+                }
             }
         } catch (e: Exception) {
             DebugLog.log("GMS_IMPORT", "user=$userID error=${e.javaClass.simpleName}: ${e.message}")
