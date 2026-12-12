@@ -50,10 +50,45 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         return BRActivityThread.get().sPackageManager();
     }
 
+    /**
+     * MT Manager (libmtprotect JNI_OnLoad) calls
+     * IPackageManager.getApplicationInfo(String,long,int) through JNI
+     * CallObjectMethod; ART aborts on our dynamic-proxy receiver
+     * ("return type of CallObjectMethod does not match ...", proven
+     * 2026-12-12 verbose log, black screen + abort loop). So guests
+     * must receive a genuine android.content.pm.IPackageManager$Stub$Proxy
+     * whose mRemote binder is us: queryLocalInterface() returns null
+     * (exposeLocalInterface=false), Stub.asInterface(this) builds the
+     * real Stub$Proxy, and hooked methods are intercepted in
+     * transact() below. Unhooked methods delegate to the host binder,
+     * exactly as the dynamic proxy did.
+     */
+    @Override
+    protected boolean exposeLocalInterface() {
+        return false;
+    }
+
+    private Object genuineProxy() {
+        try {
+            Object pm = Reflector.on("android.content.pm.IPackageManager$Stub")
+                    .call("asInterface", this);
+            top.niunaijun.blackbox.core.GuestRoot.logVerbose("GMS_PROXY",
+                    "package genuineProxy class="
+                            + (pm == null ? "null" : pm.getClass().getName()));
+            return pm;
+        } catch (Throwable e) {
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_PROXY",
+                    "package genuineProxy FAILED error=" + e);
+            return null;
+        }
+    }
+
     @Override
     protected void inject(Object baseInvocation, Object proxyInvocation) {
-        BRActivityThread.get()._set_sPackageManager(proxyInvocation);
         replaceSystemService("package");
+        Object genuine = genuineProxy();
+        Object exposed = genuine != null ? genuine : proxyInvocation;
+        BRActivityThread.get()._set_sPackageManager(exposed);
         Object systemContext = BRActivityThread.get(BlackBoxCore.mainThread()).getSystemContext();
         BRContextImpl.get(systemContext).getPackageManager();
         PackageManager packageManager = BRContextImpl.get(systemContext).mPackageManager();
@@ -62,10 +97,133 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             try {
                 Reflector.on("android.app.ApplicationPackageManager")
                         .field("mPM")
-                        .set(packageManager, proxyInvocation);
+                        .set(packageManager, exposed);
             } catch (Exception e) {
                 e.printStackTrace();
             }
+        }
+    }
+
+    // ---- transact interception for hooked methods ----
+    private static volatile java.util.Map<Integer, Method> sTxMethods;
+
+    private static java.util.Map<Integer, Method> txMethods() {
+        java.util.Map<Integer, Method> map = sTxMethods;
+        if (map != null) return map;
+        map = new java.util.HashMap<>();
+        try {
+            Class<?> stub = Class.forName("android.content.pm.IPackageManager$Stub");
+            Class<?> iface = Class.forName("android.content.pm.IPackageManager");
+            for (java.lang.reflect.Field f : stub.getDeclaredFields()) {
+                if (!f.getName().startsWith("TRANSACTION_")) continue;
+                String name = f.getName().substring("TRANSACTION_".length());
+                f.setAccessible(true);
+                int code = f.getInt(null);
+                Method best = null;
+                for (Method m : iface.getDeclaredMethods()) {
+                    if (m.getName().equals(name)
+                            && (best == null
+                                || m.getParameterTypes().length > best.getParameterTypes().length)) {
+                        best = m;
+                    }
+                }
+                if (best != null) map.put(code, best);
+            }
+        } catch (Throwable e) {
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_PROXY",
+                    "package txMethods FAILED error=" + e);
+        }
+        sTxMethods = map;
+        return map;
+    }
+
+    @Override
+    public boolean transact(int code, @androidx.annotation.NonNull android.os.Parcel data,
+                            @androidx.annotation.Nullable android.os.Parcel reply, int flags)
+            throws android.os.RemoteException {
+        Method method = txMethods().get(code);
+        if (method == null || !hasMethodHook(method.getName())) {
+            return super.transact(code, data, reply, flags);
+        }
+        try {
+            data.enforceInterface(getInterfaceDescriptor());
+            Object[] args = decodeArgs(method, data);
+            Object result = invokeHooked(method, args);
+            if ("getApplicationInfo".equals(method.getName())) {
+                top.niunaijun.blackbox.core.GuestRoot.logVerbose("GMS_PROXY",
+                        "package getApplicationInfo pkg=" + args[0]
+                                + " result=" + (result == null ? "null"
+                                        : result.getClass().getName()));
+            }
+            if (reply != null) {
+                reply.writeNoException();
+                encodeResult(method, result, reply);
+            }
+            return true;
+        } catch (Throwable e) {
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_PROXY",
+                    "package transact " + method.getName() + " FAILED error=" + e);
+            if (reply != null) {
+                reply.setDataPosition(0);
+                reply.writeNoException();
+                try {
+                    encodeResult(method, null, reply);
+                } catch (Throwable ignored) {
+                }
+            }
+            return true;
+        }
+    }
+
+    private static Object[] decodeArgs(Method method, android.os.Parcel data) {
+        Class<?>[] types = method.getParameterTypes();
+        Object[] args = new Object[types.length];
+        for (int i = 0; i < types.length; i++) {
+            Class<?> t = types[i];
+            if (t == String.class) args[i] = data.readString();
+            else if (t == int.class || t == Integer.class) args[i] = data.readInt();
+            else if (t == long.class || t == Long.class) args[i] = data.readLong();
+            else if (t == boolean.class || t == Boolean.class) args[i] = data.readInt() != 0;
+            else if (t == String[].class) args[i] = data.createStringArray();
+            else if (android.os.IBinder.class.isAssignableFrom(t)) {
+                android.os.IBinder b = data.readStrongBinder();
+                args[i] = b;
+            } else if (android.os.Parcelable.class.isAssignableFrom(t)) {
+                try {
+                    java.lang.reflect.Field creator = t.getField("CREATOR");
+                    args[i] = data.readTypedObject(
+                            (android.os.Parcelable.Creator<?>) creator.get(null));
+                } catch (Throwable e) {
+                    args[i] = null;
+                }
+            } else {
+                args[i] = null;
+            }
+        }
+        return args;
+    }
+
+    private static void encodeResult(Method method, Object result,
+                                     android.os.Parcel reply) {
+        Class<?> rt = method.getReturnType();
+        if (rt == void.class) return;
+        if (rt == int.class || rt == Integer.class) {
+            reply.writeInt(result instanceof Number ? ((Number) result).intValue() : 0);
+        } else if (rt == long.class || rt == Long.class) {
+            reply.writeLong(result instanceof Number ? ((Number) result).longValue() : 0L);
+        } else if (rt == boolean.class || rt == Boolean.class) {
+            reply.writeInt(Boolean.TRUE.equals(result) ? 1 : 0);
+        } else if (rt == String.class) {
+            reply.writeString((String) result);
+        } else if (rt == String[].class) {
+            reply.writeStringArray((String[]) result);
+        } else if (result instanceof java.util.List) {
+            reply.writeTypedObject(
+                    ParceledListSliceCompat.create((java.util.List) result), 0);
+        } else if (result instanceof android.os.Parcelable) {
+            reply.writeTypedObject((android.os.Parcelable) result, 0);
+        } else {
+            reply.writeTypedObject(null, 0);
         }
     }
 
@@ -287,6 +445,11 @@ public class IPackageManagerProxy extends BinderInvocationStub {
 
 
             ApplicationInfo applicationInfo = BlackBoxCore.getBPackageManager().getApplicationInfo(packageName, flags, BlackBoxCore.getUserId());
+            top.niunaijun.blackbox.core.GuestRoot.logVerbose("GMS_PROXY",
+                    "package getApplicationInfo(hook) pkg=" + packageName
+                            + " result=" + (applicationInfo == null ? "null"
+                                    : applicationInfo.getClass().getName()
+                                            + " nativeLib=" + applicationInfo.nativeLibraryDir));
             if (applicationInfo != null) {
                 return applicationInfo;
             }

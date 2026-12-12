@@ -180,7 +180,9 @@ static char *resolve_lib_path(const char *s, size_t *consumed) {
     if (rlen >= sizeof(rest)) return NULL;
     memcpy(rest, q, rlen); rest[rlen] = '\0';
     const char *fmts[] = {"%s/data/app/%s/lib/%s",
-                          "%s/system/priv-app/%s/lib/%s", NULL};
+                          "%s/data/app/%s/lib/arm64/%s",
+                          "%s/system/priv-app/%s/lib/%s",
+                          "%s/system/priv-app/%s/lib/arm64/%s", NULL};
     for (int f = 0; fmts[f]; f++) {
         char cand[1600];
         snprintf(cand, sizeof(cand), fmts[f], g_vroot, dir, rest);

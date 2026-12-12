@@ -18,6 +18,10 @@ public abstract class ClassInvocationStub implements InvocationHandler, IInjectH
     private final Map<String, MethodHook> mMethodHookMap = new HashMap<>();
     private Object mBase;
     private Object mProxyInvocation;
+    /** getWho-null failures, summarised once by HookManager instead of
+     * ~25 lines per guest process (Xiaomi/MIUI proxies etc.). */
+    public static final java.util.List<String> sFailedProxies =
+            java.util.Collections.synchronizedList(new java.util.ArrayList<>());
     private boolean onlyProxy;
 
     protected abstract Object getWho();
@@ -47,12 +51,7 @@ public abstract class ClassInvocationStub implements InvocationHandler, IInjectH
         if (mBase == null) {
             // Was silent: locale/role proxies never installed on
             // Android 16 and nothing in the log said so.
-            try {
-                top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_PROXY",
-                        "install FAILED proxy=" + getClass().getSimpleName()
-                                + " reason=getWho-null");
-            } catch (Throwable ignored) {
-            }
+            sFailedProxies.add(getClass().getSimpleName());
             return;
         }
         mProxyInvocation = Proxy.newProxyInstance(mBase.getClass().getClassLoader(), MethodParameterUtils.getAllInterface(mBase.getClass()), this);
@@ -106,6 +105,18 @@ public abstract class ClassInvocationStub implements InvocationHandler, IInjectH
 
     protected void addMethodHook(String name, MethodHook methodHook) {
         mMethodHookMap.put(name, methodHook);
+    }
+
+    protected boolean hasMethodHook(String name) {
+        MethodHook h = mMethodHookMap.get(name);
+        return h != null && h.isEnable();
+    }
+
+    /** Dispatch through the hook map without a dynamic-proxy receiver
+     * (used by IPackageManagerProxy.transact: guest receives a genuine
+     * IPackageManager$Stub$Proxy, whose binder is us). */
+    protected Object invokeHooked(Method method, Object[] args) throws Throwable {
+        return invoke(mProxyInvocation, method, args);
     }
 
     @Override

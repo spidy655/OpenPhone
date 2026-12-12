@@ -105,7 +105,9 @@ public class IOCore {
             File vroot = BEnvironment.getVirtualRoot();
             String[] candidates = {
                     new File(vroot, "data/app/" + pkg + "/lib/" + rest).getAbsolutePath(),
+                    new File(vroot, "data/app/" + pkg + "/lib/arm64/" + rest).getAbsolutePath(),
                     new File(vroot, "system/priv-app/" + pkg + "/lib/" + rest).getAbsolutePath(),
+                    new File(vroot, "system/priv-app/" + pkg + "/lib/arm64/" + rest).getAbsolutePath(),
             };
             for (String c : candidates) {
                 if (new File(c).exists()) {
@@ -114,8 +116,61 @@ public class IOCore {
                     return c;
                 }
             }
+            // Apps with extractNativeLibs=false (MT Manager) keep libs
+            // inside base.apk (lib/arm64-v8a/<file>); nothing was ever
+            // extracted, so every candidate missed. Extract on demand
+            // into the guest lib dir and resolve to that.
+            String extracted = extractLibFromApk(vroot, pkg, rest.toString());
+            if (extracted != null) {
+                GuestRoot.logVerbose("ROOT", "lib-path resolve orig=" + path
+                        + " resolved=" + extracted + " (extracted from base.apk)");
+                return extracted;
+            }
             GuestRoot.logVerbose("ROOT", "lib-path resolve FAILED orig=" + path
                     + " pkg=" + pkg + " candidates=" + java.util.Arrays.toString(candidates));
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static String extractLibFromApk(File vroot, String pkg, String rest) {
+        try {
+            if (rest.contains("..")) return null;
+            File[] apks = {
+                    new File(vroot, "data/app/" + pkg + "/base.apk"),
+                    new File(vroot, "system/priv-app/" + pkg + "/base.apk"),
+            };
+            String[] entries = {
+                    "lib/arm64-v8a/" + rest, "lib/arm64/" + rest,
+                    "lib/armeabi-v7a/" + rest, "lib/x86_64/" + rest,
+            };
+            for (File apk : apks) {
+                if (!apk.isFile()) continue;
+                try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(apk)) {
+                    for (String entryName : entries) {
+                        java.util.zip.ZipEntry entry = zip.getEntry(entryName);
+                        if (entry == null) continue;
+                        File out = new File(vroot, "data/app/" + pkg + "/lib/" + rest);
+                        File parent = out.getParentFile();
+                        if (parent != null) parent.mkdirs();
+                        File tmp = new File(out.getAbsolutePath() + ".tmp");
+                        try (java.io.InputStream in = zip.getInputStream(entry);
+                             java.io.OutputStream os = new java.io.FileOutputStream(tmp)) {
+                            byte[] buf = new byte[65536];
+                            int n;
+                            while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+                        }
+                        out.setWritable(true);
+                        if (!tmp.renameTo(out)) {
+                            tmp.delete();
+                            return null;
+                        }
+                        out.setExecutable(true, false);
+                        out.setReadable(true, false);
+                        return out.getAbsolutePath();
+                    }
+                }
+            }
         } catch (Throwable ignored) {
         }
         return null;

@@ -97,9 +97,20 @@ public abstract class BinderInvocationStub extends ClassInvocationStub implement
         return mBaseBinder == null || mBaseBinder.isBinderAlive();
     }
 
+    /** When false, Stub.asInterface() must build a genuine
+     * Stub$Proxy around this binder instead of returning our dynamic
+     * proxy. MT Manager's libmtprotect JNI_OnLoad calls
+     * IPackageManager.getApplicationInfo via JNI CallObjectMethod and
+     * ART aborts (return-type mismatch) on the dynamic-proxy receiver;
+     * a real Stub$Proxy passes. Such proxies intercept in transact(). */
+    protected boolean exposeLocalInterface() {
+        return true;
+    }
+
     @Nullable
     @Override
     public IInterface queryLocalInterface(@NonNull String descriptor) {
+        if (!exposeLocalInterface()) return null;
         return (IInterface) getProxyInvocation();
     }
 
@@ -180,10 +191,26 @@ public abstract class BinderInvocationStub extends ClassInvocationStub implement
             Map<?, ?> fetchers = (Map<?, ?>) namesField.get(null);
             Object fetcher = fetchers.get(name);
             if (fetcher == null) return;
-            java.lang.reflect.Field indexField =
-                    fetcher.getClass().getSuperclass().getDeclaredField("mCacheIndex");
+            java.lang.reflect.Field indexField = null;
+            for (Class<?> c = fetcher.getClass(); c != null && indexField == null;
+                    c = c.getSuperclass()) {
+                try { indexField = c.getDeclaredField("mCacheIndex"); }
+                catch (NoSuchFieldException ignored) { }
+            }
+            if (indexField == null) {
+                try {
+                    top.niunaijun.blackbox.core.GuestRoot.logVerbose("GMS_PROXY",
+                            "purge service=" + name + " no mCacheIndex fetcher="
+                                    + fetcher.getClass().getName());
+                } catch (Throwable ignored) { }
+                return;
+            }
             indexField.setAccessible(true);
             int index = indexField.getInt(fetcher);
+            try {
+                top.niunaijun.blackbox.core.GuestRoot.logVerbose("GMS_PROXY",
+                        "purge service=" + name + " cacheIndex=" + index);
+            } catch (Throwable ignored) { }
 
             Class<?> activityThread = Class.forName("android.app.ActivityThread");
             Object thread = activityThread.getMethod("currentActivityThread").invoke(null);

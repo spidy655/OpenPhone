@@ -189,6 +189,36 @@ public class Reflector {
         return callByCaller(mCaller, args);
     }
 
+    /**
+     * Call by name: Reflector.on("...$Stub").call("asInterface", binder).
+     * Without this overload that call fell into call(Object...) with
+     * mMethod==null ("Method was null!") — locale/role proxies then
+     * silently used the fallback interface on Android 16.
+     */
+    public <R> R call(String name, Object... args) throws Exception {
+        Method found = null;
+        for (Class<?> cls = mType; cls != null && found == null; cls = cls.getSuperclass()) {
+            for (Method m : cls.getDeclaredMethods()) {
+                if (!m.getName().equals(name)
+                        || m.getParameterTypes().length != args.length) continue;
+                boolean ok = true;
+                for (int i = 0; i < args.length; i++) {
+                    Class<?> pt = m.getParameterTypes()[i];
+                    if (args[i] != null && !pt.isInstance(args[i])
+                            && !(pt.isPrimitive() && args[i] instanceof Number)
+                            && !(pt == boolean.class && args[i] instanceof Boolean)) {
+                        ok = false; break;
+                    }
+                }
+                if (ok) { found = m; break; }
+            }
+        }
+        if (found == null) throw new Exception("No method " + name + " on " + mType);
+        found.setAccessible(true);
+        mMethod = found;
+        return callByCaller(mCaller, args);
+    }
+
     @SuppressWarnings("unchecked")
     public <R> R callByCaller(Object caller, Object... args) throws Exception {
         check(caller, mMethod, "Method");

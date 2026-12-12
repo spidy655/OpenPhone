@@ -89,7 +89,9 @@ static const char *resolveGuestLibPath(const char *path) {
         if (strncmp(q, abis[a], strlen(abis[a])) == 0) { q += strlen(abis[a]); break; }
     if (!q[0]) return nullptr;
     const char *fmts[] = {"%s/data/app/%s/lib/%s",
-                          "%s/system/priv-app/%s/lib/%s", nullptr};
+                          "%s/data/app/%s/lib/arm64/%s",
+                          "%s/system/priv-app/%s/lib/%s",
+                          "%s/system/priv-app/%s/lib/arm64/%s", nullptr};
     for (int f = 0; fmts[f]; f++) {
         snprintf(out, sizeof(out), fmts[f], vroot, pkg, q);
         struct stat st;
