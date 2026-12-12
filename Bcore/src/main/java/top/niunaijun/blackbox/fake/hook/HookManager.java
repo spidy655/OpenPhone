@@ -253,6 +253,7 @@ public class HookManager {
     }
 
     void injectAll() {
+        BinderInvocationStub.sInstalledServices.clear();
         for (IInjectHook value : mInjectors.values()) {
             try {
                 Slog.d(TAG, "hook: " + value);
@@ -262,6 +263,12 @@ public class HookManager {
                 
                 handleHookError(value, e);
             }
+        }
+        try {
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_PROXY",
+                    "installed count=" + BinderInvocationStub.sInstalledServices.size()
+                            + " services=" + BinderInvocationStub.sInstalledServices);
+        } catch (Throwable ignored) {
         }
     }
 

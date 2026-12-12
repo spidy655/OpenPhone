@@ -73,6 +73,7 @@ public class IUserManagerProxy extends BinderInvocationStub {
     public static class IsUserUnlockingOrUnlocked extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) {
+            GuestRoot.logVerbose("GMS_PROXY", "user isUserUnlockingOrUnlocked intercepted -> true");
             return true;
         }
     }
@@ -81,6 +82,7 @@ public class IUserManagerProxy extends BinderInvocationStub {
     public static class IsUserRunning extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) {
+            GuestRoot.logVerbose("GMS_PROXY", "user isUserRunning intercepted -> true");
             return true;
         }
     }

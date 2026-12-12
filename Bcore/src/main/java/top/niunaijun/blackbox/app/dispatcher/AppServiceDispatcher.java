@@ -14,6 +14,7 @@ import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.entity.ServiceRecord;
 import top.niunaijun.blackbox.entity.UnbindRecord;
+import top.niunaijun.blackbox.core.GuestRoot;
 import top.niunaijun.blackbox.proxy.record.ProxyServiceRecord;
 
 import static android.app.Service.START_NOT_STICKY;
@@ -44,6 +45,10 @@ public class AppServiceDispatcher {
 
 
         Service service = getOrCreateService(serviceRecord);
+        GuestRoot.logVerbose("GMS_ACCOUNT", "guest service onBind component="
+                + (serviceInfo == null ? "null"
+                    : serviceInfo.packageName + "/" + serviceInfo.name)
+                + " service=" + service);
         if (service == null)
             return null;
         intent.setExtrasClassLoader(service.getClassLoader());
@@ -60,9 +65,18 @@ public class AppServiceDispatcher {
 
         try {
             IBinder iBinder = service.onBind(intent);
+            try {
+                GuestRoot.logVerbose("GMS_ACCOUNT",
+                        "guest service onBind returned binder=" + iBinder
+                                + " descriptor=" + (iBinder == null ? "null"
+                                    : iBinder.getInterfaceDescriptor()));
+            } catch (Throwable ignored) {
+            }
             record.addBinder(intent, iBinder);
             return iBinder;
         } catch (Throwable e) {
+            GuestRoot.logEvent("GMS_ACCOUNT",
+                    "guest service onBind FAILED error=" + e);
             e.printStackTrace();
         }
         return null;

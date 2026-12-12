@@ -27,13 +27,24 @@ public class IRoleManagerProxy extends BinderInvocationStub {
     @Override
     protected Object getWho() {
         android.os.IBinder binder = BRServiceManager.get().getService(SERVICE);
-        if (binder == null) return null;
-        try {
-            return Reflector.on("android.app.role.IRoleManager$Stub")
-                    .call("asInterface", binder);
-        } catch (Exception e) {
-            return null;
+        if (binder != null) {
+            try {
+                Object iface = Reflector.on("android.app.role.IRoleManager$Stub")
+                        .call("asInterface", binder);
+                if (iface != null) return iface;
+                GuestRoot.logEvent("GMS_PROXY",
+                        "role asInterface returned null, using fallback");
+            } catch (Exception e) {
+                GuestRoot.logEvent("GMS_PROXY",
+                        "role asInterface FAILED error=" + e
+                                + " cause=" + e.getCause() + ", using fallback");
+            }
+        } else {
+            GuestRoot.logEvent("GMS_PROXY",
+                    "role binder null (service=role), using fallback");
         }
+        return fallbackInterface("android.app.role.IRoleManager",
+                "android.app.role.IRoleManager");
     }
 
     @Override

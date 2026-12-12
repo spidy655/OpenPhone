@@ -5,6 +5,9 @@
 #include "Dobby/dobby.h"
 #include <dlfcn.h>
 #include <errno.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <unwind.h>
 #include <fcntl.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -44,7 +47,9 @@ static void root_log_exec(const char *what, const char *orig,
                           const char *real, long result) {
     const char *logp = getenv("OPENPHONE_DEBUG_LOG");
     if (!logp || !logp[0]) return;
-    bool interesting = (real != orig) ||
+    const char *verbose = getenv("OPENPHONE_VERBOSE");
+    bool verboseOn = !verbose || strcmp(verbose, "0") != 0;
+    bool interesting = verboseOn || (real != orig) ||
         (orig && (strstr(orig, "su") || strstr(orig, "busybox") ||
                   strstr(orig, "/sh")));
     if (!interesting) return;
@@ -195,6 +200,132 @@ static void new_abort(void) {
     syscall(SYS_exit_group, 134);
 }
 
+/* Verbose guest diagnostics (user request 2026-12-12): capture what
+ * the guest process itself logs and why it dies. MT Manager aborts
+ * via ART Runtime::Abort — the reason goes to __android_log and
+ * android_set_abort_message, neither of which reached our log. */
+static bool verbose_on() {
+    const char *v = getenv("OPENPHONE_VERBOSE");
+    return !v || strcmp(v, "0") != 0;
+}
+
+static void guest_log_line(const char *tag, const char *msg) {
+    const char *logp = getenv("OPENPHONE_DEBUG_LOG");
+    if (!logp || !logp[0]) return;
+    int fd = open(logp, O_WRONLY | O_CREAT | O_APPEND, 0600);
+    if (fd < 0) return;
+    char buf[2048];
+    struct timespec tp;
+    clock_gettime(CLOCK_REALTIME, &tp);
+    struct tm tmv;
+    localtime_r(&tp.tv_sec, &tmv);
+    char ts[64];
+    strftime(ts, sizeof(ts), "%Y-%m-%dT%H:%M:%S", &tmv);
+    int n = snprintf(buf, sizeof(buf), "%s.%03ld [%s] pkg=%s pid=%d %s\n",
+                     ts, tp.tv_nsec / 1000000, tag,
+                     getenv("OPENPHONE_GUEST_PKG") ?: "?", (int)getpid(),
+                     msg ?: "");
+    if (n > 0) {
+        ssize_t ignored = write(fd, buf, n < (int)sizeof(buf) ? n : (int)sizeof(buf));
+        (void)ignored;
+    }
+    close(fd);
+}
+
+typedef int (*android_log_print_fn)(int, const char *, const char *, ...);
+typedef int (*android_log_vprint_fn)(int, const char *, const char *, va_list);
+typedef int (*android_log_write_fn)(int, const char *, const char *);
+typedef void (*set_abort_message_fn)(const char *);
+static android_log_print_fn orig_android_log_print = nullptr;
+static android_log_vprint_fn orig_android_log_vprint = nullptr;
+static android_log_write_fn orig_android_log_write = nullptr;
+static set_abort_message_fn orig_set_abort_message = nullptr;
+
+static void log_android(int prio, const char *tag, const char *text) {
+    if (!verbose_on()) return;
+    if (tag && (strstr(tag, "OpenPhone") || strstr(tag, "GuestRoot"))) return;
+    char msg[1600];
+    /* Flatten newlines so one log call = one log line. */
+    char flat[1200];
+    snprintf(flat, sizeof(flat), "%s", text ?: "");
+    for (char *c = flat; *c; c++) if (*c == '\n' || *c == '\r') *c = ' ';
+    snprintf(msg, sizeof(msg), "prio=%d tag=%s msg=%s", prio, tag ?: "?", flat);
+    guest_log_line("GUEST_LOG", msg);
+}
+
+static int new_android_log_vprint(int prio, const char *tag,
+                                  const char *fmt, va_list ap) {
+    char text[1200];
+    va_list copy;
+    va_copy(copy, ap);
+    vsnprintf(text, sizeof(text), fmt ?: "", copy);
+    va_end(copy);
+    log_android(prio, tag, text);
+    return orig_android_log_vprint ? orig_android_log_vprint(prio, tag, fmt, ap) : 0;
+}
+
+static int new_android_log_print(int prio, const char *tag,
+                                 const char *fmt, ...) {
+    char text[1200];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(text, sizeof(text), fmt ?: "", ap);
+    va_end(ap);
+    log_android(prio, tag, text);
+    va_start(ap, fmt);
+    int ret = orig_android_log_vprint
+                  ? orig_android_log_vprint(prio, tag, fmt, ap) : 0;
+    va_end(ap);
+    return ret;
+}
+
+static int new_android_log_write(int prio, const char *tag, const char *text) {
+    log_android(prio, tag, text);
+    return orig_android_log_write ? orig_android_log_write(prio, tag, text) : 0;
+}
+
+static void new_set_abort_message(const char *msg) {
+    char buf[1400];
+    snprintf(buf, sizeof(buf), "abort-message=%s", msg ?: "(null)");
+    guest_log_line("GUEST_ABORT", buf);
+    if (orig_set_abort_message) orig_set_abort_message(msg);
+}
+
+struct BtState { void *frames[24]; int count; };
+static _Unwind_Reason_Code bt_cb(struct _Unwind_Context *ctx, void *arg) {
+    BtState *st = (BtState *)arg;
+    if (st->count >= 24) return _URC_END_OF_STACK;
+    st->frames[st->count++] = (void *)_Unwind_GetIP(ctx);
+    return _URC_NO_REASON;
+}
+
+static void guest_signal_handler(int sig, siginfo_t *info, void *uctx) {
+    (void)uctx;
+    char msg[512];
+    snprintf(msg, sizeof(msg),
+             "signal=%d faultAddr=%p code=%d", sig,
+             info ? info->si_addr : nullptr, info ? info->si_code : 0);
+    guest_log_line("GUEST_EXIT", msg);
+    BtState st = {{nullptr}, 0};
+    _Unwind_Backtrace(bt_cb, &st);
+    for (int i = 0; i < st.count; i++) {
+        Dl_info di;
+        const char *lib = "?", *sym = "?";
+        long off = 0;
+        if (st.frames[i] && dladdr(st.frames[i], &di)) {
+            if (di.dli_fname) lib = di.dli_fname;
+            if (di.dli_sname) sym = di.dli_sname;
+            if (di.dli_fbase) off = (long)((char *)st.frames[i] - (char *)di.dli_fbase);
+        }
+        char frame[1024];
+        snprintf(frame, sizeof(frame), "frame=%d addr=%p lib=%s offset=0x%lx sym=%s",
+                 i, st.frames[i], lib, off, sym);
+        guest_log_line("GUEST_EXIT", frame);
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
 static void hook_one(void *handle, const char *name, void *replacement,
                      void **original) {
     void *target = xdl_sym(handle, name, nullptr);
@@ -231,6 +362,33 @@ void ExecHook::init(JNIEnv *env) {
     hook_one(handle, "exit", (void *) new_exit, (void **) &orig_exit);
     hook_one(handle, "_exit", (void *) new__exit, (void **) &orig__exit);
     hook_one(handle, "abort", (void *) new_abort, (void **) &orig_abort);
+    hook_one(handle, "android_set_abort_message",
+             (void *) new_set_abort_message,
+             (void **) &orig_set_abort_message);
+    if (verbose_on()) {
+        void *logHandle = xdl_open("liblog.so", XDL_DEFAULT);
+        if (logHandle) {
+            hook_one(logHandle, "__android_log_print",
+                     (void *) new_android_log_print,
+                     (void **) &orig_android_log_print);
+            hook_one(logHandle, "__android_log_vprint",
+                     (void *) new_android_log_vprint,
+                     (void **) &orig_android_log_vprint);
+            hook_one(logHandle, "__android_log_write",
+                     (void *) new_android_log_write,
+                     (void **) &orig_android_log_write);
+            xdl_close(logHandle);
+        }
+        struct sigaction sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_sigaction = guest_signal_handler;
+        sa.sa_flags = SA_SIGINFO;
+        sigemptyset(&sa.sa_mask);
+        const int sigs[] = {SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE};
+        for (int sig : sigs) sigaction(sig, &sa, nullptr);
+        guest_log_line("VERBOSE",
+                       "guest diagnostics on: android-log + abort-message + signals");
+    }
     if (!rootOn) {
         ALOGD("ExecHook: exec hooks skipped (guest root off)");
         xdl_close(handle);

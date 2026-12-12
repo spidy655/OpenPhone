@@ -4,8 +4,11 @@
 
 #include "IO.h"
 #include "Log.h"
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 jmethodID getAbsolutePathMethodId;
 
@@ -51,8 +54,58 @@ static bool isAlreadyRealPath(const char *path) {
     return false;
 }
 
+/* Guest-presented native lib path -> real extracted lib (see su
+ * helper): /data/app/~~<rand>/<pkg>-<rand>/lib/<abi>/<file> maps to
+ * <vroot>/data/app/<pkg>/lib/<file> or priv-app equivalent when it
+ * exists. Static buffer; callers must not free. */
+static const char *resolveGuestLibPath(const char *path) {
+    static thread_local char out[4096];
+    const char *vroot = getenv("OPENPHONE_VROOT");
+    if (!vroot || !vroot[0]) return nullptr;
+    const char *prefix = "/data/app/";
+    size_t plen = strlen(prefix);
+    if (strncmp(path, prefix, plen) != 0) return nullptr;
+    const char *p = path + plen;
+    if (strncmp(p, "~~", 2) == 0) {
+        const char *slash = strchr(p, '/');
+        if (!slash) return nullptr;
+        p = slash + 1;
+    }
+    const char *slash = strchr(p, '/');
+    if (!slash || slash == p) return nullptr;
+    char pkg[256];
+    size_t dlen = slash - p;
+    if (dlen >= sizeof(pkg)) return nullptr;
+    memcpy(pkg, p, dlen);
+    pkg[dlen] = '\0';
+    char *dash = strchr(pkg, '-'); /* package names contain no '-' */
+    if (dash) *dash = '\0';
+    if (!pkg[0] || strcmp(pkg, "top.niunaijun.blackbox") == 0) return nullptr;
+    const char *q = slash + 1;
+    if (strncmp(q, "lib/", 4) != 0) return nullptr;
+    q += 4;
+    static const char *abis[] = {"arm64/", "arm/", "x86_64/", "x86/", nullptr};
+    for (int a = 0; abis[a]; a++)
+        if (strncmp(q, abis[a], strlen(abis[a])) == 0) { q += strlen(abis[a]); break; }
+    if (!q[0]) return nullptr;
+    const char *fmts[] = {"%s/data/app/%s/lib/%s",
+                          "%s/system/priv-app/%s/lib/%s", nullptr};
+    for (int f = 0; fmts[f]; f++) {
+        snprintf(out, sizeof(out), fmts[f], vroot, pkg, q);
+        struct stat st;
+        if (stat(out, &st) == 0) return out;
+    }
+    return nullptr;
+}
+
 const char *IO::redirectPath(const char *__path) {
-    if (__path == nullptr || isAlreadyRealPath(__path)) {
+    if (__path == nullptr) {
+        return __path;
+    }
+    if (const char *lib = resolveGuestLibPath(__path)) {
+        return lib;
+    }
+    if (isAlreadyRealPath(__path)) {
         return __path;
     }
     
@@ -141,6 +194,9 @@ const char *IO::redirectExecPath(const char *__path) {
     /* Already-real host/virtual-root paths stay untouched (idempotent):
      * MiXplorer canonicalises rootbin/su to the native helper under
      * /data/app/~~... and execs that; re-translating it was the bug. */
+    if (const char *lib = resolveGuestLibPath(__path)) {
+        return lib;
+    }
     if (isAlreadyRealPath(__path)) {
         return __path;
     }

@@ -9,6 +9,7 @@ import black.android.view.BRIWindowManagerStub;
 import black.android.view.BRWindowManagerGlobal;
 import top.niunaijun.blackbox.fake.hook.BinderInvocationStub;
 import top.niunaijun.blackbox.fake.hook.MethodHook;
+import top.niunaijun.blackbox.core.GuestRoot;
 import top.niunaijun.blackbox.fake.hook.ProxyMethod;
 
 
@@ -43,6 +44,23 @@ public class IWindowManagerProxy extends BinderInvocationStub {
             IWindowSessionProxy IWindowSessionProxy = new IWindowSessionProxy(session);
             IWindowSessionProxy.injectHook();
             return IWindowSessionProxy.getProxyInvocation();
+        }
+    }
+
+    @ProxyMethod("isKeyguardLocked")
+    public static class IsKeyguardLocked extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) {
+            GuestRoot.logVerbose("GMS_PROXY", "window isKeyguardLocked intercepted -> false");
+            return false;
+        }
+    }
+    @ProxyMethod("isKeyguardSecure")
+    public static class IsKeyguardSecure extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) {
+            GuestRoot.logVerbose("GMS_PROXY", "window isKeyguardSecure intercepted -> false");
+            return false;
         }
     }
 }

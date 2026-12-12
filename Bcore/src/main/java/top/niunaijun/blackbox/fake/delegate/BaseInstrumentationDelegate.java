@@ -307,8 +307,27 @@ public class BaseInstrumentationDelegate extends Instrumentation {
         return mBaseInstrumentation.newActivity(cl, className, intent);
     }
 
+    /* Verbose sign-in lifecycle: GMS/vending activities only, so the
+     * Sign-in bounce (opens, immediately finishes) is visible. */
+    private void logActivityVerbose(String what, Activity activity) {
+        try {
+            String pkg = activity.getPackageName();
+            String cls = activity.getClass().getName();
+            if (pkg != null && (pkg.startsWith("com.google.android.gms")
+                    || pkg.equals("com.android.vending")
+                    || cls.contains("auth") || cls.contains("Auth")
+                    || cls.contains("signin") || cls.contains("SignIn"))) {
+                top.niunaijun.blackbox.core.GuestRoot.logVerbose("GMS_ACCOUNT",
+                        "activity " + what + " " + pkg + "/" + cls
+                                + " finishing=" + activity.isFinishing());
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     @Override
     public void callActivityOnCreate(Activity activity, Bundle icicle) {
+        logActivityVerbose("onCreate", activity);
         mBaseInstrumentation.callActivityOnCreate(activity, icicle);
         for (AppLifecycleCallback appLifecycleCallback : BlackBoxCore.get().getAppLifecycleCallbacks()) {
             appLifecycleCallback.onActivityCreated(activity, icicle);
@@ -325,6 +344,7 @@ public class BaseInstrumentationDelegate extends Instrumentation {
 
     @Override
     public void callActivityOnDestroy(Activity activity) {
+        logActivityVerbose("onDestroy", activity);
         mBaseInstrumentation.callActivityOnDestroy(activity);
         for (AppLifecycleCallback appLifecycleCallback : BlackBoxCore.get().getAppLifecycleCallbacks()) {
             appLifecycleCallback.onActivityDestroyed(activity);
@@ -371,6 +391,7 @@ public class BaseInstrumentationDelegate extends Instrumentation {
 
     @Override
     public void callActivityOnResume(Activity activity) {
+        logActivityVerbose("onResume", activity);
         mBaseInstrumentation.callActivityOnResume(activity);
         for (AppLifecycleCallback appLifecycleCallback : BlackBoxCore.get().getAppLifecycleCallbacks()) {
             appLifecycleCallback.onActivityResumed(activity);
@@ -400,6 +421,7 @@ public class BaseInstrumentationDelegate extends Instrumentation {
 
     @Override
     public void callActivityOnPause(Activity activity) {
+        logActivityVerbose("onPause", activity);
         mBaseInstrumentation.callActivityOnPause(activity);
         for (AppLifecycleCallback appLifecycleCallback : BlackBoxCore.get().getAppLifecycleCallbacks()) {
             appLifecycleCallback.onActivityPaused(activity);

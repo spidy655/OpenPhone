@@ -35,16 +35,26 @@ public class ILocaleManagerProxy extends BinderInvocationStub {
     @Override
     protected Object getWho() {
         IBinder binder = BRServiceManager.get().getService(Context.LOCALE_SERVICE);
-        if (binder == null) {
-            Slog.e(TAG, "Failed to get LOCALE_SERVICE binder");
-            return null;
+        if (binder != null) {
+            try {
+                Object iface = Reflector.on("android.app.ILocaleManager$Stub")
+                        .call("asInterface", binder);
+                if (iface != null) return iface;
+                GuestRoot.logEvent("GMS_PROXY",
+                        "locale asInterface returned null, using fallback");
+            } catch (Exception e) {
+                GuestRoot.logEvent("GMS_PROXY",
+                        "locale asInterface FAILED error=" + e
+                                + " cause=" + e.getCause() + ", using fallback");
+            }
+        } else {
+            GuestRoot.logEvent("GMS_PROXY",
+                    "locale binder null (service=locale), using fallback");
         }
-        try {
-            return Reflector.on("android.app.ILocaleManager$Stub").call("asInterface", binder);
-        } catch (Exception e) {
-            Slog.e(TAG, "Failed to get ILocaleManager interface", e);
-            return null;
-        }
+        // Never return null: that silently skipped installation and
+        // Play Store kept crashing on the host LocaleManagerService.
+        return fallbackInterface("android.app.ILocaleManager",
+                "android.app.ILocaleManager");
     }
 
     @Override

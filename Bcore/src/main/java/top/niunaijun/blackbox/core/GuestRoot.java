@@ -282,8 +282,55 @@ public class GuestRoot {
      * (filesDir/openphone-debug.log), so root grants/denials from guest
      * processes show up in the user's exported log. Best-effort only.
      */
+    /* Verbose diagnostic logging (user request 2026-12-12: raise log
+     * level so root/MT/GMS problems actually show). Default ON; toggle
+     * in Settings -> Verbose diagnostic log. Stored in
+     * <virtualRoot>/system/verbose-log.conf ("0" = off, absent = on). */
+    private static Boolean sVerboseCache = null;
+
+    public static boolean isVerbose() {
+        if (sVerboseCache != null) return sVerboseCache;
+        boolean v = true;
+        try {
+            File f = new File(BEnvironment.getSystemDir(), "verbose-log.conf");
+            if (f.exists()) {
+                try (BufferedReader r = new BufferedReader(new FileReader(f))) {
+                    String line = r.readLine();
+                    if (line != null && "0".equals(line.trim())) v = false;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        sVerboseCache = v;
+        return v;
+    }
+
+    public static void setVerbose(boolean on) {
+        sVerboseCache = on;
+        try {
+            FileUtils.mkdirs(BEnvironment.getSystemDir());
+            try (FileWriter w = new FileWriter(
+                    new File(BEnvironment.getSystemDir(), "verbose-log.conf"), false)) {
+                w.write(on ? "1\n" : "0\n");
+            }
+        } catch (Throwable ignored) {
+        }
+        logEvent("VERBOSE", "diagnostic log " + (on ? "ON" : "OFF"));
+    }
+
+    /** Verbose-only log line; guarded so logging never crashes guest. */
+    public static void logVerbose(String event, String details) {
+        try {
+            if (isVerbose()) logEvent(event, details);
+        } catch (Throwable ignored) {
+        }
+    }
+
     public static void logEvent(String event, String details) {
-        Log.i(TAG, "[" + event + "] " + details);
+        try {
+            Log.i(TAG, "[" + event + "] " + details);
+        } catch (Throwable ignored) {
+        }
         try {
             File logFile = new File(BlackBoxCore.getContext().getFilesDir(), "openphone-debug.log");
             String ts = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.US).format(new Date());

@@ -36,6 +36,7 @@
  * what a guest app sent to su and where it broke.
  */
 #define _GNU_SOURCE
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -52,6 +53,7 @@
 #include <unistd.h>
 
 static char g_vroot[1024];
+static bool verbose_on(void);
 static char g_user[32] = "0";
 static char g_log_path[1200];
 
@@ -79,6 +81,19 @@ static void log_line(const char *fmt, ...) {
     ssize_t ignored = write(fd, line, n);
     (void)ignored;
     close(fd);
+}
+
+/* First bytes of command output for verbose log, newlines flattened. */
+static void log_output_sample(const char *what, const char *data, size_t len) {
+    if (!verbose_on()) return;
+    char sample[241];
+    size_t n = len < 240 ? len : 240;
+    memcpy(sample, data, n);
+    sample[n] = '\0';
+    for (size_t i = 0; i < n; i++)
+        if (sample[i] == '\n' || sample[i] == '\r' || sample[i] == '\t')
+            sample[i] = ' ';
+    log_line("%s-sample=%s%s", what, sample, len > n ? "..." : "");
 }
 
 /* ---------- path translation ---------- */
@@ -115,6 +130,73 @@ static void build_rules(void) {
     add_rule("/data", "%s/data", NULL);
 }
 
+static bool verbose_on(void) {
+    const char *v = getenv("OPENPHONE_VERBOSE");
+    return !v || strcmp(v, "0") != 0; /* default ON */
+}
+
+/*
+ * Guest-presented native lib path -> real extracted lib.
+ * MiXplorer execs "/data/app/~~<rand>/com.mixplorer.silver-<rand>/lib/
+ * arm64/libmixr.so" --daemon inside the su shell; that host-style path
+ * does not exist in the guest space (exit 127, every root file op then
+ * silently failed). Guest libs are extracted to
+ * <vroot>/data/app/<pkg>/lib/<file> (priv-apps:
+ * <vroot>/system/priv-app/<pkg>/lib/<file>). General for any guest
+ * package. On match returns malloc'd replacement and sets *consumed
+ * to the length of the original path; NULL otherwise.
+ */
+static char *resolve_lib_path(const char *s, size_t *consumed) {
+    static const char *prefix = "/data/app/";
+    size_t plen = strlen(prefix);
+    if (strncmp(s, prefix, plen) != 0) return NULL;
+    const char *p = s + plen;
+    if (strncmp(p, "~~", 2) == 0) { /* ~~<rand>/ */
+        const char *slash = strchr(p, '/');
+        if (!slash) return NULL;
+        p = slash + 1;
+    }
+    const char *slash = strchr(p, '/');
+    if (!slash || slash == p) return NULL;
+    char dir[256];
+    size_t dlen = slash - p;
+    if (dlen >= sizeof(dir)) return NULL;
+    memcpy(dir, p, dlen); dir[dlen] = '\0';
+    char *dash = strchr(dir, '-');
+    if (dash) *dash = '\0';
+    if (!dir[0] || strcmp(dir, "top.niunaijun.blackbox") == 0) return NULL;
+    const char *q = slash + 1;
+    if (strncmp(q, "lib/", 4) != 0) return NULL;
+    q += 4;
+    static const char *abis[] = {"arm64/", "arm/", "x86_64/", "x86/", NULL};
+    for (int a = 0; abis[a]; a++)
+        if (strncmp(q, abis[a], strlen(abis[a])) == 0) { q += strlen(abis[a]); break; }
+    /* rest = file path up to a non-path char */
+    size_t rlen = 0;
+    while (q[rlen] && (isalnum((unsigned char)q[rlen]) || strchr("_.-/+@~", q[rlen])))
+        rlen++;
+    if (rlen == 0) return NULL;
+    char rest[512];
+    if (rlen >= sizeof(rest)) return NULL;
+    memcpy(rest, q, rlen); rest[rlen] = '\0';
+    const char *fmts[] = {"%s/data/app/%s/lib/%s",
+                          "%s/system/priv-app/%s/lib/%s", NULL};
+    for (int f = 0; fmts[f]; f++) {
+        char cand[1600];
+        snprintf(cand, sizeof(cand), fmts[f], g_vroot, dir, rest);
+        struct stat st;
+        if (stat(cand, &st) == 0) {
+            if (verbose_on())
+                log_line("lib-path resolve pkg=%s resolved=%s", dir, cand);
+            *consumed = (q + rlen) - s;
+            return strdup(cand);
+        }
+    }
+    if (verbose_on())
+        log_line("lib-path resolve FAILED pkg=%s file=%s vroot=%s", dir, rest, g_vroot);
+    return NULL;
+}
+
 static bool is_path_char(char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
            (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-' ||
@@ -145,6 +227,19 @@ static char *translate(const char *cmd) {
             continue;
         }
         bool matched = false;
+        if (cmd[i] == '/' && (i == 0 || !is_path_char(cmd[i - 1]))) {
+            size_t consumed = 0;
+            char *lib = resolve_lib_path(cmd + i, &consumed);
+            if (lib) {
+                size_t llen = strlen(lib);
+                if (olen + llen + 1 >= cap) { cap = (cap + llen) * 2; out = realloc(out, cap); }
+                memcpy(out + olen, lib, llen);
+                olen += llen;
+                i += consumed;
+                free(lib);
+                continue;
+            }
+        }
         if (cmd[i] == '/' && (i == 0 || !is_path_char(cmd[i - 1]))) {
             for (int r = 0; r < g_nrules; r++) {
                 size_t glen = strlen(g_rules[r].guest);
@@ -213,6 +308,8 @@ static int run_oneshot(const char *cmd) {
     char *full = malloc(len);
     snprintf(full, len, "%s%s", PRELUDE, translated);
     log_line("cmd=%s", cmd);
+    if (verbose_on() && strcmp(translated, cmd) != 0)
+        log_line("translated=%s", translated);
     pid_t pid = fork();
     if (pid == 0) {
         execl("/system/bin/sh", "sh", "-c", full, (char *)NULL);
@@ -272,6 +369,8 @@ static int run_interactive(void) {
             break;
         }
         char *translated = translate(line);
+        if (verbose_on() && strcmp(translated, line) != 0)
+            log_line("translated=%s", translated);
         fprintf(sh_in, "%s\necho %s$?\n", translated, MARKER);
         fflush(sh_in);
         free(translated);
@@ -280,6 +379,8 @@ static int run_interactive(void) {
         char buf[8192];
         size_t blen = 0;
         bool done = false;
+        char out_sample[4096]; size_t out_len = 0;
+        char err_sample[1024]; size_t err_len = 0;
         while (!done) {
             struct pollfd pfds[2] = {
                 {from_sh[0], POLLIN, 0},
@@ -294,6 +395,12 @@ static int run_interactive(void) {
                 char ebuf[4096];
                 ssize_t n = read(err_sh[0], ebuf, sizeof(ebuf));
                 if (n > 0) {
+                    if (err_len < sizeof(err_sample)) {
+                        size_t take = sizeof(err_sample) - err_len;
+                        if (take > (size_t)n) take = n;
+                        memcpy(err_sample + err_len, ebuf, take);
+                        err_len += take;
+                    }
                     ssize_t w = write(2, ebuf, n);
                     (void)w;
                 }
@@ -306,6 +413,12 @@ static int run_interactive(void) {
                 char *mark = strstr(buf, MARKER);
                 if (mark) {
                     if (mark > buf) {
+                        if (out_len < sizeof(out_sample)) {
+                            size_t take = sizeof(out_sample) - out_len;
+                            if (take > (size_t)(mark - buf)) take = mark - buf;
+                            memcpy(out_sample + out_len, buf, take);
+                            out_len += take;
+                        }
                         ssize_t w = write(1, buf, mark - buf);
                         (void)w;
                     }
@@ -314,6 +427,12 @@ static int run_interactive(void) {
                 } else if (blen > sizeof(buf) / 2) {
                     /* Flush all but a possible partial marker tail. */
                     size_t keep = strlen(MARKER);
+                    if (out_len < sizeof(out_sample)) {
+                        size_t take = sizeof(out_sample) - out_len;
+                        if (take > blen - keep) take = blen - keep;
+                        memcpy(out_sample + out_len, buf, take);
+                        out_len += take;
+                    }
                     ssize_t w = write(1, buf, blen - keep);
                     (void)w;
                     memmove(buf, buf + blen - keep, keep);
@@ -324,6 +443,8 @@ static int run_interactive(void) {
                 done = true;
         }
         log_line("stdin-exit=%d cmd=%s", last_code, line);
+        if (out_len) log_output_sample("stdout", out_sample, out_len);
+        if (err_len) log_output_sample("stderr", err_sample, err_len);
     }
     free(line);
     fclose(sh_in);

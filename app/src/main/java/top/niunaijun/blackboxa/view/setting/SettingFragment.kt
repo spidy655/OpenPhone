@@ -47,6 +47,7 @@ class SettingFragment : PreferenceFragmentCompat() {
         }
 
         initGuestRoot()
+        initVerboseLog()
         initRootSelfTest()
         initDebugLog()
         initAospGuestTest()
@@ -112,6 +113,18 @@ class SettingFragment : PreferenceFragmentCompat() {
      * guest apps exec; guest-process exec translation is logged
      * separately as [ROOT] exec lines by ExecHook.
      */
+    /** Verbose diagnostic log: default ON so root/MT/GMS failures
+     * actually show in the exported log. Takes effect for guest apps
+     * after restarting them. */
+    private fun initVerboseLog() {
+        val pref = findPreference<SwitchPreferenceCompat>("verbose_log") ?: return
+        pref.isChecked = GuestRoot.isVerbose()
+        pref.setOnPreferenceChangeListener { _, newValue ->
+            GuestRoot.setVerbose(newValue as Boolean)
+            true
+        }
+    }
+
     private fun initRootSelfTest() {
         findPreference<Preference>("root_self_test")?.setOnPreferenceClickListener {
             Thread {
@@ -229,6 +242,34 @@ class SettingFragment : PreferenceFragmentCompat() {
                         )
                     } catch (e: Exception) {
                         probe("su-M-sh-interactive", false, e.toString())
+                    }
+                    try {
+                        // MiXplorer helper form: host-style install path
+                        // of a guest app's native lib inside su shell.
+                        // Use our own su helper as the "guest lib":
+                        // place it under a fake guest app lib dir, then
+                        // exec it via /data/app/~~rand/<pkg>-rand/lib/...
+                        val fakeLibDir = File(
+                            BEnvironment.getVirtualRoot(),
+                            "data/app/com.openphone.selftest/lib"
+                        )
+                        fakeLibDir.mkdirs()
+                        val fakeLib = File(fakeLibDir, "libselftest.so")
+                        if (nativeSu != null) {
+                            nativeSu.copyTo(fakeLib, overwrite = true)
+                            fakeLib.setExecutable(true, false)
+                        }
+                        val (c9, o9) = runSu(
+                            listOf("-M", "/system/bin/sh"),
+                            "\"/data/app/~~AbCdEf==/com.openphone.selftest-XyZ==/lib/arm64/libselftest.so\" -v\nexit\n"
+                        )
+                        probe(
+                            "su-lib-path-exec",
+                            c9 == 0 && o9.contains("MAGISK"),
+                            "exit=$c9 out=" + o9.take(200)
+                        )
+                    } catch (e: Exception) {
+                        probe("su-lib-path-exec", false, e.toString())
                     }
                 } catch (e: Exception) {
                     probe("exception", false, e.javaClass.simpleName + ": " + e.message)

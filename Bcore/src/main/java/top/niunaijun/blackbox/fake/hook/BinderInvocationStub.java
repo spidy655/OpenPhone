@@ -16,6 +16,15 @@ import black.android.os.BRServiceManager;
 
 public abstract class BinderInvocationStub extends ClassInvocationStub implements IBinder {
     private IBinder mBaseBinder;
+    private String mDescriptorOverride;
+    /** Key services logged individually; the rest are summarised in
+     * one line by HookManager (40 "installed" lines made the exported
+     * log unreadable, 2026-12-12). */
+    private static final java.util.Set<String> KEY_SERVICES =
+            new java.util.HashSet<>(java.util.Arrays.asList(
+                    "locale", "user", "role", "account"));
+    static final java.util.List<String> sInstalledServices =
+            java.util.Collections.synchronizedList(new java.util.ArrayList<>());
 
     public BinderInvocationStub(IBinder baseBinder) {
         mBaseBinder = baseBinder;
@@ -28,17 +37,64 @@ public abstract class BinderInvocationStub extends ClassInvocationStub implement
     @Nullable
     @Override
     public String getInterfaceDescriptor() throws RemoteException {
-        return mBaseBinder.getInterfaceDescriptor();
+        if (mDescriptorOverride != null) return mDescriptorOverride;
+        return mBaseBinder != null ? mBaseBinder.getInterfaceDescriptor() : null;
+    }
+
+    /**
+     * Fallback base when Stub.asInterface() cannot be obtained (locale
+     * and role proxies silently never installed on Android 16: getWho()
+     * returned null, injectHook() returned, no log line at all — Play
+     * Store kept hitting the host LocaleManagerService). Build a
+     * dynamic proxy implementing the hidden interface directly; hooked
+     * methods are answered by our MethodHooks, unhooked ones return
+     * type defaults and are logged verbose so gaps are visible.
+     */
+    protected Object fallbackInterface(String ifaceName, String descriptor) {
+        try {
+            Class<?> iface = Class.forName(ifaceName, false,
+                    BinderInvocationStub.class.getClassLoader());
+            mDescriptorOverride = descriptor;
+            final String proxyName = getClass().getSimpleName();
+            return java.lang.reflect.Proxy.newProxyInstance(
+                    iface.getClassLoader(), new Class<?>[]{iface},
+                    (proxy, method, args) -> {
+                        if ("asBinder".equals(method.getName())) return this;
+                        try {
+                            top.niunaijun.blackbox.core.GuestRoot.logVerbose(
+                                    "GMS_PROXY", proxyName + " unhooked "
+                                            + method.getName() + " -> default");
+                        } catch (Throwable ignored) {
+                        }
+                        Class<?> rt = method.getReturnType();
+                        if (rt == boolean.class) return false;
+                        if (rt == int.class || rt == long.class
+                                || rt == short.class || rt == byte.class) return 0;
+                        if (rt == float.class || rt == double.class) return 0.0;
+                        if (java.util.List.class.isAssignableFrom(rt))
+                            return new java.util.ArrayList<>();
+                        return null;
+                    });
+        } catch (Throwable e) {
+            try {
+                top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_PROXY",
+                        "fallbackInterface FAILED proxy="
+                                + getClass().getSimpleName() + " iface="
+                                + ifaceName + " error=" + e);
+            } catch (Throwable ignored) {
+            }
+            return null;
+        }
     }
 
     @Override
     public boolean pingBinder() {
-        return mBaseBinder.pingBinder();
+        return mBaseBinder == null || mBaseBinder.pingBinder();
     }
 
     @Override
     public boolean isBinderAlive() {
-        return mBaseBinder.isBinderAlive();
+        return mBaseBinder == null || mBaseBinder.isBinderAlive();
     }
 
     @Nullable
@@ -49,27 +105,27 @@ public abstract class BinderInvocationStub extends ClassInvocationStub implement
 
     @Override
     public void dump(@NonNull FileDescriptor fd, @Nullable String[] args) throws RemoteException {
-        mBaseBinder.dump(fd, args);
+        if (mBaseBinder != null) mBaseBinder.dump(fd, args);
     }
 
     @Override
     public void dumpAsync(@NonNull FileDescriptor fd, @Nullable String[] args) throws RemoteException {
-        mBaseBinder.dumpAsync(fd, args);
+        if (mBaseBinder != null) mBaseBinder.dumpAsync(fd, args);
     }
 
     @Override
     public boolean transact(int code, @NonNull Parcel data, @Nullable Parcel reply, int flags) throws RemoteException {
-        return mBaseBinder.transact(code, data, reply, flags);
+        return mBaseBinder != null && mBaseBinder.transact(code, data, reply, flags);
     }
 
     @Override
     public void linkToDeath(@NonNull DeathRecipient recipient, int flags) throws RemoteException {
-        mBaseBinder.linkToDeath(recipient, flags);
+        if (mBaseBinder != null) mBaseBinder.linkToDeath(recipient, flags);
     }
 
     @Override
     public boolean unlinkToDeath(@NonNull DeathRecipient recipient, int flags) {
-        return mBaseBinder.unlinkToDeath(recipient, flags);
+        return mBaseBinder == null || mBaseBinder.unlinkToDeath(recipient, flags);
     }
 
 
@@ -80,12 +136,15 @@ public abstract class BinderInvocationStub extends ClassInvocationStub implement
         // Play Store kept crashing on host locale/direct-boot checks
         // despite these proxies, with no log proving installation or
         // interception. Name both, once per process.
-        try {
-            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_PROXY",
-                    "installed service=" + name + " proxy="
-                            + getClass().getSimpleName()
-                            + " cacheNow=" + (services.get(name) == this));
-        } catch (Throwable ignored) {
+        sInstalledServices.add(name);
+        if (KEY_SERVICES.contains(name)) {
+            try {
+                top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_PROXY",
+                        "installed service=" + name + " proxy="
+                                + getClass().getSimpleName()
+                                + " cacheNow=" + (services.get(name) == this));
+            } catch (Throwable ignored) {
+            }
         }
     }
 

@@ -12,6 +12,7 @@ import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.fake.hook.BinderInvocationStub;
 import top.niunaijun.blackbox.fake.hook.MethodHook;
+import top.niunaijun.blackbox.core.GuestRoot;
 import top.niunaijun.blackbox.fake.hook.ProxyMethod;
 import top.niunaijun.blackbox.utils.compat.BuildCompat;
 
@@ -88,6 +89,24 @@ public class IStorageManagerProxy extends BinderInvocationStub {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             return 0;
+        }
+    }
+
+    /* Direct-boot: guest user always unlocked; log every call. */
+    @ProxyMethod("isUserKeyUnlocked")
+    public static class IsUserKeyUnlocked extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) {
+            GuestRoot.logVerbose("GMS_PROXY", "storage isUserKeyUnlocked intercepted -> true");
+            return true;
+        }
+    }
+    @ProxyMethod("isEncrypted")
+    public static class IsEncrypted extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) {
+            GuestRoot.logVerbose("GMS_PROXY", "storage isEncrypted intercepted -> false");
+            return false;
         }
     }
 }

@@ -37,6 +37,12 @@
                 android:title="@string/root_self_test"
                 android:summary="@string/root_self_test_summary" />
 
+            <SwitchPreferenceCompat
+                app:key="verbose_log"
+                app:title="@string/verbose_log"
+                app:summary="@string/verbose_log_summary"
+                app:defaultValue="true" />
+
             <Preference
                 android:key="debug_log_export"
                 android:title="@string/debug_log_export"

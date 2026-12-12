@@ -69,9 +69,63 @@ public class IOCore {
                 || path.contains("/top.niunaijun.blackbox-");
     }
 
+    /**
+     * Guest-presented native lib path -> real extracted lib.
+     * MiXplorer runs its helper as
+     * /data/app/~~<rand>/com.mixplorer.silver-<rand>/lib/arm64/libmixr.so
+     * (host-style install path); that file does not exist in the guest
+     * space — libs are extracted to <vroot>/data/app/<pkg>/lib/<file>
+     * (priv-apps: <vroot>/system/priv-app/<pkg>/lib/<file>). The su
+     * shell got exit 127 and every root file op silently failed.
+     * General for any guest package; host package excluded.
+     * Returns null when not such a path / no candidate exists.
+     */
+    static String resolveGuestLibPath(String path) {
+        try {
+            if (path == null || !path.startsWith("/data/app/")) return null;
+            String[] seg = path.split("/");
+            // ["", "data", "app", ("~~rand"|"<pkg>-rand"), ["<pkg>-rand"], "lib", ...]
+            int i = 3;
+            if (i < seg.length && seg[i].startsWith("~~")) i++;
+            if (i >= seg.length) return null;
+            String dir = seg[i++];
+            int dash = dir.indexOf('-');
+            String pkg = dash > 0 ? dir.substring(0, dash) : dir;
+            if (pkg.isEmpty() || pkg.equals(BlackBoxCore.getHostPkg())) return null;
+            if (i >= seg.length || !"lib".equals(seg[i])) return null;
+            i++;
+            if (i < seg.length && (seg[i].equals("arm64") || seg[i].equals("arm")
+                    || seg[i].equals("x86_64") || seg[i].equals("x86"))) i++;
+            if (i >= seg.length) return null;
+            StringBuilder rest = new StringBuilder();
+            for (; i < seg.length; i++) {
+                if (rest.length() > 0) rest.append('/');
+                rest.append(seg[i]);
+            }
+            File vroot = BEnvironment.getVirtualRoot();
+            String[] candidates = {
+                    new File(vroot, "data/app/" + pkg + "/lib/" + rest).getAbsolutePath(),
+                    new File(vroot, "system/priv-app/" + pkg + "/lib/" + rest).getAbsolutePath(),
+            };
+            for (String c : candidates) {
+                if (new File(c).exists()) {
+                    GuestRoot.logVerbose("ROOT", "lib-path resolve orig=" + path
+                            + " resolved=" + c);
+                    return c;
+                }
+            }
+            GuestRoot.logVerbose("ROOT", "lib-path resolve FAILED orig=" + path
+                    + " pkg=" + pkg + " candidates=" + java.util.Arrays.toString(candidates));
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
     public String redirectPath(String path) {
         if (TextUtils.isEmpty(path))
             return path;
+        String lib = resolveGuestLibPath(path);
+        if (lib != null) return lib;
         if (isAlreadyRealPath(path)) {
             return path;
         }
@@ -179,6 +233,8 @@ public class IOCore {
                         BEnvironment.getVirtualRoot().getAbsolutePath(), true);
                 android.system.Os.setenv("OPENPHONE_SU_PATH",
                         new File(GuestRoot.rootBinDir(), "su").getAbsolutePath(), true);
+                android.system.Os.setenv("OPENPHONE_VERBOSE",
+                        GuestRoot.isVerbose() ? "1" : "0", true);
                 android.system.Os.setenv("OPENPHONE_DEBUG_LOG",
                         new File(BlackBoxCore.getContext().getFilesDir(),
                                 "openphone-debug.log").getAbsolutePath(), true);
@@ -204,7 +260,12 @@ public class IOCore {
                                 : nativeSu.getAbsolutePath()
                                         + " exists=" + nativeSu.exists()
                                         + " executable=" + nativeSu.canExecute())
-                        + " rootbinSu=" + new File(GuestRoot.rootBinDir(), "su").exists());
+                        + " rootbinSu=" + new File(GuestRoot.rootBinDir(), "su").exists()
+                        + " verbose=" + GuestRoot.isVerbose());
+                GuestRoot.logVerbose("ROOT", "guest identity pkg=" + packageName
+                        + " nativeLibraryDir=" + packageInfo.nativeLibraryDir
+                        + " sourceDir=" + packageInfo.sourceDir
+                        + " dataDir=" + packageInfo.dataDir);
             } catch (Exception ignored) {
             }
             proc(rule);

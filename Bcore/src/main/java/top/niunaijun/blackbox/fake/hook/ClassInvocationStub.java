@@ -43,8 +43,16 @@ public abstract class ClassInvocationStub implements InvocationHandler, IInjectH
     @Override
     public void injectHook() {
         mBase = getWho();
-        
+
         if (mBase == null) {
+            // Was silent: locale/role proxies never installed on
+            // Android 16 and nothing in the log said so.
+            try {
+                top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_PROXY",
+                        "install FAILED proxy=" + getClass().getSimpleName()
+                                + " reason=getWho-null");
+            } catch (Throwable ignored) {
+            }
             return;
         }
         mProxyInvocation = Proxy.newProxyInstance(mBase.getClass().getClassLoader(), MethodParameterUtils.getAllInterface(mBase.getClass()), this);

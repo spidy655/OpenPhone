@@ -675,6 +675,16 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
 
         final Bundle options = (optionsIn == null) ? new Bundle() : optionsIn;
+        // Real AccountManager stamps caller identity; GMS authenticator
+        // checks it and silently never answered without it (CONNECTED
+        // then session TIMEOUT results=0, 2026-12-12). updateCredentials
+        // already did this; addAccount did not.
+        options.putInt(AccountManager.KEY_CALLER_UID, Binder.getCallingUid());
+        options.putInt(AccountManager.KEY_CALLER_PID, Binder.getCallingPid());
+        GuestRoot.logVerbose("GMS_ACCOUNT", "addAccount options keys="
+                + options.keySet() + " callerUid=" + Binder.getCallingUid()
+                + " callerPid=" + Binder.getCallingPid()
+                + " expectLaunch=" + expectActivityLaunch);
 
 
 
@@ -684,8 +694,12 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                 false , true ) {
             @Override
             public void run() throws RemoteException {
+                GuestRoot.logEvent("GMS_ACCOUNT",
+                        "invoking authenticator.addAccount type=" + mAccountType);
                 mAuthenticator.addAccount(this, mAccountType, authTokenType, requiredFeatures,
                         options);
+                GuestRoot.logVerbose("GMS_ACCOUNT",
+                        "authenticator.addAccount returned (awaiting onResult)");
             }
 
             @Override
@@ -1610,10 +1624,24 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                     + mAccountType + " component=" + name);
             mAuthenticator = IAccountAuthenticator.Stub.asInterface(service);
             try {
+                GuestRoot.logVerbose("GMS_ACCOUNT", "authenticator binder="
+                        + service + " descriptor="
+                        + (service == null ? "null"
+                            : service.getInterfaceDescriptor())
+                        + " alive=" + (service != null && service.isBinderAlive())
+                        + " iface=" + mAuthenticator);
+            } catch (Throwable ignored) {
+            }
+            try {
                 run();
-            } catch (RemoteException e) {
+            } catch (Throwable e) {
+                // Was RemoteException-only: a runtime failure here
+                // vanished and the session just timed out.
+                GuestRoot.logEvent("GMS_ACCOUNT",
+                        "authenticator run FAILED type=" + mAccountType
+                                + " error=" + e);
                 onError(AccountManager.ERROR_CODE_REMOTE_EXCEPTION,
-                        "remote exception");
+                        "remote exception: " + e);
             }
         }
 
