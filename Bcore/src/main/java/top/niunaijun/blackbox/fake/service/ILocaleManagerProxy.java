@@ -30,6 +30,7 @@ public class ILocaleManagerProxy extends BinderInvocationStub {
 
     public ILocaleManagerProxy() {
         super(BRServiceManager.get().getService(Context.LOCALE_SERVICE));
+        setInterfaceDescriptor("android.app.ILocaleManager");
     }
 
     @Override

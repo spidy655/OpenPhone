@@ -22,6 +22,7 @@ public class IAccountManagerProxy extends BinderInvocationStub {
 
     public IAccountManagerProxy() {
         super(BRServiceManager.get().getService(Context.ACCOUNT_SERVICE));
+        setInterfaceDescriptor("android.accounts.IAccountManager");
     }
 
     @Override

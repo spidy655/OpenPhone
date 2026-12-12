@@ -41,8 +41,14 @@ import top.niunaijun.blackbox.utils.compat.ParceledListSliceCompat;
 public class IPackageManagerProxy extends BinderInvocationStub {
     public static final String TAG = "PackageManagerStub";
 
+    /** IPackageManager$Stub.DESCRIPTOR: token the genuine Stub$Proxy
+     * writes into every parcel. Pinned, never delegated to the base
+     * binder (see BinderInvocationStub.setInterfaceDescriptor). */
+    static final String DESCRIPTOR = "android.content.pm.IPackageManager";
+
     public IPackageManagerProxy() {
         super(BRActivityThread.get().sPackageManager().asBinder());
+        setInterfaceDescriptor(DESCRIPTOR);
     }
 
     @Override
@@ -74,7 +80,11 @@ public class IPackageManagerProxy extends BinderInvocationStub {
                     .call("asInterface", this);
             top.niunaijun.blackbox.core.GuestRoot.logVerbose("GMS_PROXY",
                     "package genuineProxy class="
-                            + (pm == null ? "null" : pm.getClass().getName()));
+                            + (pm == null ? "null" : pm.getClass().getName())
+                            + " descriptor=" + getInterfaceDescriptor()
+                            + " baseDescriptor=" + baseInterfaceDescriptor()
+                            + " queryLocalInterface="
+                            + queryLocalInterface(DESCRIPTOR));
             return pm;
         } catch (Throwable e) {
             top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_PROXY",
@@ -145,10 +155,31 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         if (method == null || !hasMethodHook(method.getName())) {
             return super.transact(code, data, reply, flags);
         }
+        Object[] args = null;
         try {
-            data.enforceInterface(getInterfaceDescriptor());
-            Object[] args = decodeArgs(method, data);
+            try {
+                data.enforceInterface(DESCRIPTOR);
+            } catch (SecurityException se) {
+                // Never let a token mismatch turn into a null
+                // ApplicationInfo (that NPE'd handleBindApplication
+                // for every guest app, run 48917544758). Re-parse
+                // the writeInterfaceToken header manually, log the
+                // actual token, and continue with the hook.
+                String token = readInterfaceTokenManually(data);
+                top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_PROXY",
+                        "package transact " + method.getName()
+                                + " token mismatch token=" + token
+                                + " expected=" + DESCRIPTOR
+                                + " descriptor=" + getInterfaceDescriptor()
+                                + " baseDescriptor=" + baseInterfaceDescriptor()
+                                + " continuing with hook");
+            }
+            args = decodeArgs(method, data);
             Object result = invokeHooked(method, args);
+            if (result == null && isBindCritical(method.getName())
+                    && args.length > 0 && args[0] instanceof String) {
+                result = bindCriticalFallback(method.getName(), (String) args[0]);
+            }
             if ("getApplicationInfo".equals(method.getName())) {
                 top.niunaijun.blackbox.core.GuestRoot.logVerbose("GMS_PROXY",
                         "package getApplicationInfo pkg=" + args[0]
@@ -163,8 +194,40 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         } catch (Throwable e) {
             top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_PROXY",
                     "package transact " + method.getName() + " FAILED error=" + e);
+            // Bind-critical calls must not silently return null:
+            // guest ApplicationInfo/PackageInfo first, then delegate
+            // the original parcel to the host binder.
+            if (isBindCritical(method.getName()) && args != null
+                    && args.length > 0 && args[0] instanceof String) {
+                Object fallback = bindCriticalFallback(method.getName(), (String) args[0]);
+                if (fallback != null && reply != null) {
+                    reply.setDataPosition(0);
+                    reply.setDataSize(0);
+                    reply.writeNoException();
+                    encodeResult(method, fallback, reply);
+                    return true;
+                }
+            }
+            if (isBindCritical(method.getName())) {
+                try {
+                    data.setDataPosition(0);
+                    if (reply != null) {
+                        reply.setDataPosition(0);
+                        reply.setDataSize(0);
+                    }
+                    top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_PROXY",
+                            "package transact " + method.getName()
+                                    + " delegating to host binder");
+                    return super.transact(code, data, reply, flags);
+                } catch (Throwable delegateError) {
+                    top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_PROXY",
+                            "package transact " + method.getName()
+                                    + " host delegate FAILED error=" + delegateError);
+                }
+            }
             if (reply != null) {
                 reply.setDataPosition(0);
+                reply.setDataSize(0);
                 reply.writeNoException();
                 try {
                     encodeResult(method, null, reply);
@@ -173,6 +236,61 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             }
             return true;
         }
+    }
+
+    private static boolean isBindCritical(String name) {
+        return "getApplicationInfo".equals(name) || "getPackageInfo".equals(name);
+    }
+
+    /** Guest info straight from BPackageManager, bypassing the hook;
+     * only for the current guest package or a package the guest PM
+     * actually knows, so host-app hiding is unchanged. */
+    private Object bindCriticalFallback(String name, String pkg) {
+        try {
+            Object result = "getApplicationInfo".equals(name)
+                    ? BlackBoxCore.getBPackageManager()
+                            .getApplicationInfo(pkg, 0, BlackBoxCore.getUserId())
+                    : BlackBoxCore.getBPackageManager()
+                            .getPackageInfo(pkg, 0, BlackBoxCore.getUserId());
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_PROXY",
+                    "package transact " + name + " fallback pkg=" + pkg
+                            + " guestPkg=" + BActivityThread.getAppPackageName()
+                            + " result=" + (result == null ? "null"
+                                    : result.getClass().getName()));
+            if (result instanceof ApplicationInfo
+                    && ((ApplicationInfo) result).metaData == null) {
+                ((ApplicationInfo) result).metaData = new android.os.Bundle();
+            }
+            if (result instanceof PackageInfo
+                    && ((PackageInfo) result).applicationInfo != null
+                    && ((PackageInfo) result).applicationInfo.metaData == null) {
+                ((PackageInfo) result).applicationInfo.metaData = new android.os.Bundle();
+            }
+            return result;
+        } catch (Throwable e) {
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_PROXY",
+                    "package transact " + name + " fallback FAILED pkg=" + pkg
+                            + " error=" + e);
+            return null;
+        }
+    }
+
+    /** writeInterfaceToken header: strict-mode int, work-source int,
+     * descriptor string (older releases: strict-mode int + string).
+     * Try the current layout, then the older one; leave the parcel
+     * positioned at the first argument on success. */
+    private static String readInterfaceTokenManually(android.os.Parcel data) {
+        for (int headerInts = 2; headerInts >= 1; headerInts--) {
+            try {
+                data.setDataPosition(0);
+                for (int i = 0; i < headerInts; i++) data.readInt();
+                String token = data.readString();
+                if (token != null && token.contains(".")) return token;
+            } catch (Throwable ignored) {
+            }
+        }
+        data.setDataPosition(0);
+        return null;
     }
 
     private static Object[] decodeArgs(Method method, android.os.Parcel data) {

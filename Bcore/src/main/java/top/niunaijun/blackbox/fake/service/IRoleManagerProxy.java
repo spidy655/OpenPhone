@@ -22,6 +22,7 @@ public class IRoleManagerProxy extends BinderInvocationStub {
 
     public IRoleManagerProxy() {
         super(BRServiceManager.get().getService(SERVICE));
+        setInterfaceDescriptor("android.app.role.IRoleManager");
     }
 
     @Override

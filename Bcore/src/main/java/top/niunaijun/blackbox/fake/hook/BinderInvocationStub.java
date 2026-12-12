@@ -22,7 +22,7 @@ public abstract class BinderInvocationStub extends ClassInvocationStub implement
      * log unreadable, 2026-12-12). */
     private static final java.util.Set<String> KEY_SERVICES =
             new java.util.HashSet<>(java.util.Arrays.asList(
-                    "locale", "user", "role", "account"));
+                    "locale", "user", "role", "account", "package"));
     static final java.util.List<String> sInstalledServices =
             java.util.Collections.synchronizedList(new java.util.ArrayList<>());
 
@@ -39,6 +39,27 @@ public abstract class BinderInvocationStub extends ClassInvocationStub implement
     public String getInterfaceDescriptor() throws RemoteException {
         if (mDescriptorOverride != null) return mDescriptorOverride;
         return mBaseBinder != null ? mBaseBinder.getInterfaceDescriptor() : null;
+    }
+
+    /** Pin the AIDL descriptor this binder answers to. Required for
+     * any genuine Stub$Proxy path: the proxy writes its DESCRIPTOR
+     * token into every parcel and transact() enforceInterface()s it,
+     * so the descriptor must be the interface's own, never whatever
+     * the base binder happens to report (run 48917544758: base
+     * descriptor mismatch -> "Binder invocation to an incorrect
+     * interface" -> getApplicationInfo null -> every guest app died
+     * in handleBindApplication). Equivalent of Binder.attachInterface
+     * for this IBinder implementation. */
+    protected final void setInterfaceDescriptor(String descriptor) {
+        mDescriptorOverride = descriptor;
+    }
+
+    protected final String baseInterfaceDescriptor() {
+        try {
+            return mBaseBinder != null ? mBaseBinder.getInterfaceDescriptor() : null;
+        } catch (Throwable e) {
+            return "error:" + e;
+        }
     }
 
     /**
@@ -111,6 +132,11 @@ public abstract class BinderInvocationStub extends ClassInvocationStub implement
     @Override
     public IInterface queryLocalInterface(@NonNull String descriptor) {
         if (!exposeLocalInterface()) return null;
+        // AIDL contract: only answer for our own descriptor when one
+        // is pinned; otherwise Stub.asInterface() of another
+        // interface could receive this proxy.
+        if (mDescriptorOverride != null
+                && !mDescriptorOverride.equals(descriptor)) return null;
         return (IInterface) getProxyInvocation();
     }
 
@@ -153,6 +179,8 @@ public abstract class BinderInvocationStub extends ClassInvocationStub implement
                 top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_PROXY",
                         "installed service=" + name + " proxy="
                                 + getClass().getSimpleName()
+                                + " descriptor=" + getInterfaceDescriptor()
+                                + " baseDescriptor=" + baseInterfaceDescriptor()
                                 + " cacheNow=" + (services.get(name) == this));
             } catch (Throwable ignored) {
             }

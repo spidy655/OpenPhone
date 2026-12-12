@@ -19,6 +19,7 @@ import top.niunaijun.blackbox.fake.hook.ProxyMethod;
 public class IUserManagerProxy extends BinderInvocationStub {
     public IUserManagerProxy() {
         super(BRServiceManager.get().getService(Context.USER_SERVICE));
+        setInterfaceDescriptor("android.os.IUserManager");
     }
 
     @Override
