@@ -85,7 +85,7 @@ public abstract class ClassInvocationStub extends android.os.Binder
             top.niunaijun.blackbox.core.GuestRoot.logVerbose("GMS_PROXY",
                     "injectHook proxy=" + getClass().getSimpleName()
                             + " hooks=" + mMethodHookMap.size()
-                            + " guest=" + BlackBoxCore.get().isBlackProcess());
+                            + " guest=" + top.niunaijun.blackbox.BlackBoxCore.get().isBlackProcess());
         } catch (Throwable ignored) {
         }
         ScanClass scanClass = this.getClass().getAnnotation(ScanClass.class);
