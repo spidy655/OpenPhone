@@ -14,6 +14,7 @@
 #include <Hook/DexFileHook.h>
 #include <Hook/RuntimeHook.h>
 #include <Hook/ExecHook.h>
+#include <Hook/JavaExitHook.h>
 #include "Utils/HexDump.h"
 #include "hidden_api.h"
 
@@ -79,6 +80,7 @@ void nativeHook(JNIEnv *env) {
 
     BinderHook::init(env);
     ExecHook::init(env);
+    JavaExitHook::init(env);
     DexFileHook::init(env);
 }
 

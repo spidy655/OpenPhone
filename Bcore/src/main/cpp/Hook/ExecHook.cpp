@@ -375,6 +375,50 @@ static void guest_signal_handler(int sig, siginfo_t *info, void *uctx) {
     raise(sig);
 }
 
+/* Some guests end themselves with kill(getpid(), SIGKILL) instead of
+ * exit(): nothing was logged for those. */
+typedef int (*kill_fn)(pid_t, int);
+typedef int (*tgkill_fn)(pid_t, pid_t, int);
+static kill_fn orig_kill = nullptr;
+static tgkill_fn orig_tgkill = nullptr;
+
+static void log_self_kill(const char *what, long pid, int sig) {
+    char msg[256];
+    snprintf(msg, sizeof(msg), "%s pid=%ld sig=%d self=%d", what, pid, sig,
+             (int) (pid == 0 || pid == (long) getpid()));
+    guest_log_line("GUEST_KILL", msg);
+    BtState st = {{nullptr}, 0};
+    _Unwind_Backtrace(bt_cb, &st);
+    for (int i = 0; i < st.count && i < 12; i++) {
+        Dl_info di;
+        const char *lib = "?", *sym = "?";
+        long off = 0;
+        if (st.frames[i] && dladdr(st.frames[i], &di)) {
+            if (di.dli_fname) lib = di.dli_fname;
+            if (di.dli_sname) sym = di.dli_sname;
+            if (di.dli_fbase) off = (long) ((char *) st.frames[i] - (char *) di.dli_fbase);
+        }
+        char frame[512];
+        snprintf(frame, sizeof(frame), "frame=%d lib=%s offset=0x%lx sym=%s",
+                 i, lib, off, sym);
+        guest_log_line("GUEST_KILL", frame);
+    }
+}
+
+static int new_kill(pid_t pid, int sig) {
+    if (sig == SIGKILL || sig == SIGTERM) {
+        log_self_kill("kill", (long) pid, sig);
+    }
+    return orig_kill ? orig_kill(pid, sig) : -1;
+}
+
+static int new_tgkill(pid_t tgid, pid_t tid, int sig) {
+    if (sig == SIGKILL || sig == SIGTERM) {
+        log_self_kill("tgkill", (long) tid, sig);
+    }
+    return orig_tgkill ? orig_tgkill(tgid, tid, sig) : -1;
+}
+
 static void hook_one(void *handle, const char *name, void *replacement,
                      void **original) {
     void *target = xdl_sym(handle, name, nullptr);
@@ -412,6 +456,8 @@ void ExecHook::init(JNIEnv *env) {
         hook_one(handle, "exit", (void *) new_exit, (void **) &orig_exit);
         hook_one(handle, "_exit", (void *) new__exit, (void **) &orig__exit);
         hook_one(handle, "abort", (void *) new_abort, (void **) &orig_abort);
+        hook_one(handle, "kill", (void *) new_kill, (void **) &orig_kill);
+        hook_one(handle, "tgkill", (void *) new_tgkill, (void **) &orig_tgkill);
         hook_one(handle, "android_set_abort_message",
                  (void *) new_set_abort_message,
                  (void **) &orig_set_abort_message);
