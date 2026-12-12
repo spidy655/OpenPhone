@@ -70,8 +70,8 @@ public class ILocaleManagerProxy extends BinderInvocationStub {
     public static class GetApplicationLocales extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) {
-            LocaleList locales
-            GuestRoot.logEvent("GMS_PROXY", "locale getApplicationLocales intercepted pkg=" + packageArg(args)); = sGuestLocales.get(packageArg(args));
+            GuestRoot.logEvent("GMS_PROXY", "locale getApplicationLocales intercepted pkg=" + packageArg(args));
+            LocaleList locales = sGuestLocales.get(packageArg(args));
             return locales != null ? locales : LocaleList.getEmptyLocaleList();
         }
     }
