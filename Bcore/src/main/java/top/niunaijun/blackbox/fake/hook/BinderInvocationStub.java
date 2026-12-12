@@ -76,5 +76,69 @@ public abstract class BinderInvocationStub extends ClassInvocationStub implement
     protected void replaceSystemService(String name) {
         Map<String, IBinder> services = BRServiceManager.get().sCache();
         services.put(name, this);
+        purgeCachedSystemService(name);
+    }
+
+    /**
+     * Replacing the ServiceManager cache entry is not enough: if the
+     * host process already created the manager object (LocaleManager,
+     * UserManager, ...) before guest hooks were installed, ContextImpl
+     * caches it holding the REAL binder, and guest calls bypass our
+     * proxy entirely — exactly why Play Store still hit the host
+     * LocaleManagerService (CHANGE_CONFIGURATION) and direct-boot
+     * checks despite ILocaleManagerProxy/IUserManagerProxy. Null the
+     * ContextImpl service-cache slot so the next getSystemService()
+     * recreates the manager around our binder.
+     */
+    private static void purgeCachedSystemService(String name) {
+        try {
+            Class<?> registry = Class.forName("android.app.SystemServiceRegistry");
+            java.lang.reflect.Field namesField =
+                    registry.getDeclaredField("SYSTEM_SERVICE_NAMES");
+            namesField.setAccessible(true);
+            Map<?, ?> fetchers = (Map<?, ?>) namesField.get(null);
+            Object fetcher = fetchers.get(name);
+            if (fetcher == null) return;
+            java.lang.reflect.Field indexField =
+                    fetcher.getClass().getSuperclass().getDeclaredField("mCacheIndex");
+            indexField.setAccessible(true);
+            int index = indexField.getInt(fetcher);
+
+            Class<?> activityThread = Class.forName("android.app.ActivityThread");
+            Object thread = activityThread.getMethod("currentActivityThread").invoke(null);
+            if (thread == null) return;
+            java.lang.reflect.Field appField =
+                    activityThread.getDeclaredField("mInitialApplication");
+            appField.setAccessible(true);
+            Object app = appField.get(thread);
+            if (app == null) return;
+            Object base = ((android.content.ContextWrapper) app).getBaseContext();
+            purgeSlot(base, index);
+            // Guest package context, when already bound.
+            try {
+                Object guestBase = top.niunaijun.blackbox.app.BActivityThread
+                        .getApplication();
+                if (guestBase != null && guestBase != app) {
+                    purgeSlot(((android.content.ContextWrapper) guestBase).getBaseContext(), index);
+                }
+            } catch (Throwable ignored) {
+            }
+        } catch (Throwable ignored) {
+            // Best effort: ServiceManager replacement still applies to
+            // managers created from now on.
+        }
+    }
+
+    private static void purgeSlot(Object contextImpl, int index) {
+        try {
+            java.lang.reflect.Field cacheField =
+                    contextImpl.getClass().getDeclaredField("mServiceCache");
+            cacheField.setAccessible(true);
+            Object[] cache = (Object[]) cacheField.get(contextImpl);
+            if (cache != null && index >= 0 && index < cache.length) {
+                cache[index] = null;
+            }
+        } catch (Throwable ignored) {
+        }
     }
 }

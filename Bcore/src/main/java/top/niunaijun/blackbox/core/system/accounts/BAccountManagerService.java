@@ -1314,6 +1314,13 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         @Override
         public void onResult(Bundle result) {
             mNumResults++;
+            GuestRoot.logEvent("GMS_ACCOUNT", "authenticator onResult type="
+                    + mAccountType + " keys="
+                    + (result == null ? "null" : result.keySet())
+                    + " intent=" + (result == null ? null
+                        : result.getParcelable(AccountManager.KEY_INTENT))
+                    + " errorCode=" + (result == null ? -1
+                        : result.getInt(AccountManager.KEY_ERROR_CODE, -1)));
             if (result == null) {
                 onError(AccountManager.ERROR_CODE_INVALID_RESPONSE, "null bundle");
                 return;
@@ -1566,6 +1573,15 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
             GuestRoot.logEvent("GMS_ACCOUNT", "bindAuthenticator type="
                     + mAccountType + " known="
                     + mAuthenticatorCache.authenticators.containsKey(mAccountType));
+            // Never hang silently: if the authenticator never connects
+            // or never answers, surface a timeout in the log and to the
+            // caller (previously addAccount just did nothing forever).
+            mHandler.postDelayed(() -> {
+                GuestRoot.logEvent("GMS_ACCOUNT", "session TIMEOUT type="
+                        + mAccountType + " connected=" + (mAuthenticator != null)
+                        + " results=" + mNumResults + " errors=" + mNumErrors);
+                onTimedOut();
+            }, 60_000);
             if (!bindToAuthenticator(mAccountType)) {
                 Log.d(TAG, "bind attempt failed for " + toDebugString());
                 GuestRoot.logEvent("GMS_ACCOUNT", "bindAuthenticator FAILED type="
@@ -1587,6 +1603,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
         @Override
         public void onServiceConnected(ComponentName name, IBinder service) {
+            GuestRoot.logEvent("GMS_ACCOUNT", "authenticator CONNECTED type="
+                    + mAccountType + " component=" + name);
             mAuthenticator = IAccountAuthenticator.Stub.asInterface(service);
             try {
                 run();
@@ -1598,6 +1616,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
         @Override
         public void onServiceDisconnected(ComponentName name) {
+            GuestRoot.logEvent("GMS_ACCOUNT", "authenticator DISCONNECTED type="
+                    + mAccountType + " component=" + name);
             mAuthenticator = null;
             IAccountManagerResponse response = getResponseAndClose();
             if (response != null) {
@@ -1633,6 +1653,13 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         @Override
         public void onResult(Bundle result) {
             mNumResults++;
+            GuestRoot.logEvent("GMS_ACCOUNT", "authenticator onResult type="
+                    + mAccountType + " keys="
+                    + (result == null ? "null" : result.keySet())
+                    + " intent=" + (result == null ? null
+                        : result.getParcelable(AccountManager.KEY_INTENT))
+                    + " errorCode=" + (result == null ? -1
+                        : result.getInt(AccountManager.KEY_ERROR_CODE, -1)));
             Intent intent = null;
             if (result != null) {
                 boolean isSuccessfulConfirmCreds = result.getBoolean(
@@ -1732,6 +1759,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         @Override
         public void onError(int errorCode, String errorMessage) {
             mNumErrors++;
+            GuestRoot.logEvent("GMS_ACCOUNT", "authenticator onError type="
+                    + mAccountType + " code=" + errorCode + " msg=" + errorMessage);
             IAccountManagerResponse response = getResponseAndClose();
             if (response != null) {
                 if (Log.isLoggable(TAG, Log.VERBOSE)) {
@@ -1784,7 +1813,10 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
 
 
-            if (!mContext.bindService(intent, this, flags)) {
+            boolean bindOk = mContext.bindService(intent, this, flags);
+            GuestRoot.logEvent("GMS_ACCOUNT", "bindService component="
+                    + componentName + " result=" + bindOk);
+            if (!bindOk) {
                 if (Log.isLoggable(TAG, Log.VERBOSE)) {
                     Log.v(TAG, "bindService to " + componentName + " failed");
                 }

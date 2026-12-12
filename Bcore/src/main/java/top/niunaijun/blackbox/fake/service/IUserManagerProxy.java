@@ -83,6 +83,27 @@ public class IUserManagerProxy extends BinderInvocationStub {
         }
     }
 
+    /**
+     * Cromite died on this: the host refuses "get application
+     * restrictions for other user/app" because the guest package does
+     * not belong to the host uid. The guest has no restrictions.
+     */
+    @ProxyMethod("getApplicationRestrictionsForUser")
+    public static class GetApplicationRestrictionsForUser extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) {
+            return new android.os.Bundle();
+        }
+    }
+
+    @ProxyMethod("isUserRunningOrStopping")
+    public static class IsUserRunningOrStopping extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) {
+            return true;
+        }
+    }
+
     @ProxyMethod("getUsers")
     public static class getUsers extends MethodHook {
         @Override

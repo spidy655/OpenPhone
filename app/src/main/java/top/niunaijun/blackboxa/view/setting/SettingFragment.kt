@@ -171,6 +171,31 @@ class SettingFragment : PreferenceFragmentCompat() {
                     )
                     val (c5, o5) = runSu(listOf("-v"))
                     probe("su-version", c5 == 0 && o5.isNotEmpty(), "exit=$c5 out=$o5")
+                    // MiXplorer-style: after su -v it canonicalises the
+                    // su path (rootbin/su symlink -> native helper under
+                    // /data/app/~~...) and execs THAT path, and also
+                    // execvp("su") via PATH. Both must work; the first
+                    // was mangled by path re-translation (errno=2).
+                    fun runCmd(cmd: Array<String>): Pair<Int, String> {
+                        val proc = Runtime.getRuntime().exec(cmd, env)
+                        proc.outputStream.close()
+                        val out = proc.inputStream.bufferedReader().readText()
+                        val err = proc.errorStream.bufferedReader().readText()
+                        return proc.waitFor() to (out + err).trim().replace("\n", " | ")
+                    }
+                    val canonical = su.canonicalPath
+                    val (c6, o6) = runCmd(arrayOf(canonical, "-c", "id"))
+                    probe(
+                        "su-canonical-exec",
+                        c6 == 0 && o6.contains("uid=0(root)"),
+                        "canonical=$canonical exit=$c6 out=$o6"
+                    )
+                    val (c7, o7) = runCmd(arrayOf("su", "-c", "id"))
+                    probe(
+                        "su-path-execvp",
+                        c7 == 0 && o7.contains("uid=0(root)"),
+                        "exit=$c7 out=$o7"
+                    )
                 } catch (e: Exception) {
                     probe("exception", false, e.javaClass.simpleName + ": " + e.message)
                 }

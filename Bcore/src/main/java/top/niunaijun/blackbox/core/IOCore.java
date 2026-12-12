@@ -58,20 +58,35 @@ public class IOCore {
         sBlackTree.add(path);
     }
 
+    /** Already-real host paths must never be re-translated (idempotent):
+     * the broad guest rules (/data/app, /data/data, /data/user/0)
+     * otherwise capture real host paths such as the native su helper
+     * under /data/app/~~.../top.niunaijun.blackbox-... and mangle them. */
+    static boolean isAlreadyRealPath(String path) {
+        return path.contains("/blackbox/")
+                || path.startsWith("/data/app/~~")
+                || path.contains("/top.niunaijun.blackbox/")
+                || path.contains("/top.niunaijun.blackbox-");
+    }
+
     public String redirectPath(String path) {
         if (TextUtils.isEmpty(path))
             return path;
-        if (path.contains("/blackbox/")) {
+        if (isAlreadyRealPath(path)) {
             return path;
         }
         String search = sBlackTree.search(path);
         if (!TextUtils.isEmpty(search))
             return search;
 
-        
         String key = mTrieTree.search(path);
-        if (!TextUtils.isEmpty(key))
-            path = path.replace(key, Objects.requireNonNull(mRedirectMap.get(key)));
+        if (!TextUtils.isEmpty(key)
+                && (path.length() == key.length() || path.charAt(key.length()) == '/')) {
+            // Prefix-only replacement (String.replace hit every
+            // occurrence and corrupted paths containing the target
+            // substring later on).
+            path = Objects.requireNonNull(mRedirectMap.get(key)) + path.substring(key.length());
+        }
 
         return path;
     }
@@ -88,9 +103,12 @@ public class IOCore {
             return path;
 
         
+        if (isAlreadyRealPath(path))
+            return path;
         String key = mTrieTree.search(path);
-        if (!TextUtils.isEmpty(key))
-            path = path.replace(key, Objects.requireNonNull(rule.get(key)));
+        if (!TextUtils.isEmpty(key) && rule.get(key) != null
+                && (path.length() == key.length() || path.charAt(key.length()) == '/'))
+            path = rule.get(key) + path.substring(key.length());
 
         return path;
     }
@@ -159,6 +177,8 @@ public class IOCore {
                 android.system.Os.setenv("OPENPHONE_GUEST_USER", String.valueOf(guestUserId), true);
                 android.system.Os.setenv("OPENPHONE_VROOT",
                         BEnvironment.getVirtualRoot().getAbsolutePath(), true);
+                android.system.Os.setenv("OPENPHONE_SU_PATH",
+                        new File(GuestRoot.rootBinDir(), "su").getAbsolutePath(), true);
                 android.system.Os.setenv("OPENPHONE_DEBUG_LOG",
                         new File(BlackBoxCore.getContext().getFilesDir(),
                                 "openphone-debug.log").getAbsolutePath(), true);

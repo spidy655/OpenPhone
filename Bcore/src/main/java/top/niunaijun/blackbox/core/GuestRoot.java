@@ -159,10 +159,16 @@ public class GuestRoot {
         return null;
     }
 
-    /** Path guest su paths resolve to (native helper when available). */
+    /**
+     * Path guest su paths resolve to: rootbin/su inside the virtual
+     * root (a symlink to the native helper, created by ensureSu).
+     * Resolving straight to the native helper under /data/app/~~...
+     * made the exec/path translation re-process an already-real host
+     * path and mangle it; a /blackbox/ path is idempotent everywhere.
+     */
     public static File suFile() {
-        File nativeSu = nativeSuFile();
-        return nativeSu != null ? nativeSu : new File(rootBinDir(), "su");
+        ensureSu();
+        return new File(rootBinDir(), "su");
     }
 
     /**

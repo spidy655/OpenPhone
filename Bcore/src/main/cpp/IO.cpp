@@ -4,6 +4,8 @@
 
 #include "IO.h"
 #include "Log.h"
+#include <stdlib.h>
+#include <string.h>
 
 jmethodID getAbsolutePathMethodId;
 
@@ -34,7 +36,25 @@ char *replace(const char *str, const char *src, const char *dst) {
     return result;
 }
 
+/* Already-real host paths must never be re-translated. The broad guest
+ * rules (/data/app, /data/data, /data/user/0) otherwise capture real
+ * host paths — e.g. the native su helper at
+ * /data/app/~~.../top.niunaijun.blackbox-.../lib/arm64/libopenphonesu.so
+ * or the host's own data dir — and splice the virtual root into them,
+ * producing a non-existent mangled path (errno=2 on exec). Translation
+ * must be idempotent. */
+static bool isAlreadyRealPath(const char *path) {
+    if (strstr(path, "/blackbox/")) return true;
+    if (strncmp(path, "/data/app/~~", 12) == 0) return true;
+    if (strstr(path, "/top.niunaijun.blackbox/")) return true;
+    if (strstr(path, "/top.niunaijun.blackbox-")) return true;
+    return false;
+}
+
 const char *IO::redirectPath(const char *__path) {
+    if (__path == nullptr || isAlreadyRealPath(__path)) {
+        return __path;
+    }
     
     if (strstr(__path, "resource-cache")) {
         ALOGD("Blocking resource-cache path: %s", __path);
@@ -71,16 +91,29 @@ const char *IO::redirectPath(const char *__path) {
         return "/dev/null";
     }
 
-    list<IO::RelocateInfo>::iterator iterator;
-    for (iterator = relocate_rule.begin(); iterator != relocate_rule.end(); ++iterator) {
-        IO::RelocateInfo info = *iterator;
-        if (strstr(__path, info.targetPath) && !strstr(__path, "/blackbox/")) {
-            char *ret = replace(__path, info.targetPath, info.relocatePath);
-            
-            return ret;
-        }
+    /* Prefix-only, longest match, path-boundary aware. The old code
+     * replaced EVERY occurrence of the target substring anywhere in
+     * the path, which corrupted paths that merely contained a rule
+     * target later on (the mangled su path in the 2026-12-12 log). */
+    const RelocateInfo *best = nullptr;
+    size_t bestLen = 0;
+    for (auto &info : relocate_rule) {
+        size_t len = strlen(info.targetPath);
+        if (len <= bestLen) continue;
+        if (strncmp(__path, info.targetPath, len) != 0) continue;
+        char next = __path[len];
+        if (next != '\0' && next != '/') continue;
+        best = &info;
+        bestLen = len;
     }
-    return __path;
+    if (best == nullptr) {
+        return __path;
+    }
+    const char *suffix = __path + bestLen;
+    size_t outLen = strlen(best->relocatePath) + strlen(suffix) + 1;
+    char *ret = (char *) malloc(outLen);
+    snprintf(ret, outLen, "%s%s", best->relocatePath, suffix);
+    return ret;
 }
 
 jstring IO::redirectPath(JNIEnv *env, jstring path) {
@@ -105,14 +138,27 @@ const char *IO::redirectExecPath(const char *__path) {
     if (__path == nullptr || __path[0] == '\0') {
         return __path;
     }
-    /* Already-real paths inside the virtual root stay untouched. */
-    if (strstr(__path, "/blackbox/")) {
+    /* Already-real host/virtual-root paths stay untouched (idempotent):
+     * MiXplorer canonicalises rootbin/su to the native helper under
+     * /data/app/~~... and execs that; re-translating it was the bug. */
+    if (isAlreadyRealPath(__path)) {
         return __path;
     }
-    const char *lookup = __path;
+    /* Bare su/busybox resolves directly to the virtual su inside the
+     * virtual root, with no second translation pass. */
     if (strcmp(__path, "su") == 0 || strcmp(__path, "busybox") == 0) {
-        lookup = "/system/xbin/su";
+        const char *suPath = getenv("OPENPHONE_SU_PATH");
+        if (suPath != nullptr && suPath[0] != '\0') {
+            return suPath;
+        }
+        const char *vroot = getenv("OPENPHONE_VROOT");
+        if (vroot != nullptr && vroot[0] != '\0') {
+            static thread_local char suBuf[4096];
+            snprintf(suBuf, sizeof(suBuf), "%s/rootbin/su", vroot);
+            return suBuf;
+        }
     }
+    const char *lookup = __path;
     const RelocateInfo *best = nullptr;
     size_t bestLen = 0;
     for (auto &info : relocate_rule) {
