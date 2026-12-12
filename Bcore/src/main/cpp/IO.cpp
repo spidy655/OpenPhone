@@ -128,12 +128,15 @@ const char *IO::redirectExecPath(const char *__path) {
         return __path;
     }
     const char *suffix = lookup + bestLen;
-    size_t outLen = strlen(best->relocatePath) + strlen(suffix) + 1;
-    char *out = (char *) malloc(outLen);
-    if (out == nullptr) {
+    /* Static buffer, no malloc: this runs in the forked child of
+     * Runtime.exec in a multithreaded guest process, where malloc can
+     * deadlock on a lock held by another thread at fork time. Callers
+     * must NOT free the result. */
+    static thread_local char out[4096];
+    if (strlen(best->relocatePath) + strlen(suffix) + 1 > sizeof(out)) {
         return __path;
     }
-    snprintf(out, outLen, "%s%s", best->relocatePath, suffix);
+    snprintf(out, sizeof(out), "%s%s", best->relocatePath, suffix);
     return out;
 }
 

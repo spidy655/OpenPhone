@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.lifecycle.MutableLiveData
 import top.niunaijun.blackbox.BlackBoxCore
+import top.niunaijun.blackbox.core.env.BEnvironment
 import top.niunaijun.blackboxa.R
 import top.niunaijun.blackboxa.app.AppManager
 import top.niunaijun.blackboxa.bean.GmsBean
@@ -70,7 +71,7 @@ class GmsRepository {
     ) {
         var installed = 0
         var skipped = 0
-        val candidates = mutableListOf<File>()
+        val candidates = mutableListOf<Pair<File, String>>()
         try {
             for (uri in uris) {
                 val input = context.contentResolver.openInputStream(uri)
@@ -88,7 +89,7 @@ class GmsRepository {
             }
             // Install framework/services before the store so first-run
             // checks inside the guest see a coherent set.
-            val ordered = candidates.sortedBy { apk ->
+            val ordered = candidates.sortedBy { (apk, _) ->
                 when (context.packageManager.getPackageArchiveInfo(apk.absolutePath, 0)?.packageName) {
                     "com.google.android.gsf" -> 0
                     "com.google.android.gms" -> 1
@@ -97,20 +98,43 @@ class GmsRepository {
                 }
             }
             val seen = mutableSetOf<String>()
-            for (apk in ordered) {
-                val pkg = context.packageManager
-                    .getPackageArchiveInfo(apk.absolutePath, 0)?.packageName
-                if (pkg != null && !seen.add(pkg)) {
-                    DebugLog.log("GMS_IMPORT", "user=$userID skipped=duplicate pkg=$pkg")
+            for ((apk, entryName) in ordered) {
+                val archiveInfo = context.packageManager
+                    .getPackageArchiveInfo(apk.absolutePath, 0)
+                val pkg = archiveInfo?.packageName
+                if (pkg == null) {
+                    // Host PM returns null when minSdk > host SDK (e.g.
+                    // Android 17 NikGapps GSF/overlay minSdk 37 on an
+                    // Android 16 phone). Those were 2 of the skipped
+                    // items; install systemically anyway via the
+                    // virtual PM's own manifest parser.
+                    DebugLog.log(
+                        "GMS_IMPORT",
+                        "user=$userID archiveInfo=null entry=$entryName " +
+                            "hostSdk=${Build.VERSION.SDK_INT} " +
+                            "action=install-as-system-anyway"
+                    )
+                    val result = BlackBoxCore.get().installPackageAsSystem(apk, userID)
+                    if (result.success) {
+                        DebugLog.log("GMS_IMPORT", "user=$userID installed entry=$entryName system=true (archiveInfo was null)")
+                        installed++
+                    } else {
+                        DebugLog.log("GMS_IMPORT", "user=$userID failed entry=$entryName msg=${result.msg}")
+                        skipped++
+                    }
+                    continue
+                }
+                if (!seen.add(pkg)) {
+                    DebugLog.log("GMS_IMPORT", "user=$userID skipped=duplicate pkg=$pkg entry=$entryName")
                     skipped++
                     continue
                 }
-                if (installCandidate(context, userID, apk)) installed++ else skipped++
+                if (installCandidate(context, userID, apk, entryName)) installed++ else skipped++
             }
         } catch (e: Exception) {
             DebugLog.log("GMS_IMPORT", "user=$userID error=${e.javaClass.simpleName}: ${e.message}")
         } finally {
-            candidates.forEach { it.delete() }
+            candidates.forEach { it.first.delete() }
         }
         val success = installed > 0
         val msg = getString(
@@ -135,7 +159,7 @@ class GmsRepository {
         file: File,
         sourceName: String,
         depth: Int,
-        out: MutableList<File>
+        out: MutableList<Pair<File, String>>
     ) {
         val zip = try {
             ZipFile(file)
@@ -145,7 +169,7 @@ class GmsRepository {
         if (zip == null) {
             val tmp = File.createTempFile("gapps-import-", ".apk", context.cacheDir)
             file.copyTo(tmp, overwrite = true)
-            out.add(tmp)
+            out.add(tmp to sourceName)
             return
         }
         zip.use {
@@ -157,7 +181,7 @@ class GmsRepository {
             if ("AndroidManifest.xml" in names && apkEntries == 0) {
                 val tmp = File.createTempFile("gapps-import-", ".apk", context.cacheDir)
                 file.copyTo(tmp, overwrite = true)
-                out.add(tmp)
+                out.add(tmp to sourceName)
                 return
             }
             DebugLog.log("GMS_IMPORT", "zip=$sourceName depth=$depth apkEntries=$apkEntries")
@@ -175,7 +199,7 @@ class GmsRepository {
                             zip.getInputStream(entry).use { ins ->
                                 tmp.outputStream().use { ins.copyTo(it) }
                             }
-                            out.add(tmp)
+                            out.add(tmp to name)
                         }
                     }
                     name.endsWith(".zip", ignoreCase = true) && depth < 3 -> {
@@ -191,6 +215,34 @@ class GmsRepository {
                             nested.delete()
                         }
                     }
+                    name.endsWith(".xml", ignoreCase = true) &&
+                        (name.contains("permissions") || name.contains("sysconfig")) -> {
+                        try {
+                            val bytes = zip.getInputStream(entry).use { it.readBytes() }
+                            val base = name.substringAfterLast('/')
+                                .replace("___", "_")
+                            val dir = File(
+                                BEnvironment.getVirtualRoot(),
+                                if (name.contains("sysconfig")) {
+                                    "system/etc/sysconfig"
+                                } else {
+                                    "system/etc/permissions"
+                                }
+                            )
+                            dir.mkdirs()
+                            File(dir, base).writeBytes(bytes)
+                            val text = String(bytes, Charsets.UTF_8)
+                            val pkgs = Regex("package=\"([^\"]+)\"")
+                                .findAll(text).map { it.groupValues[1] }
+                                .distinct().toList()
+                            DebugLog.log(
+                                "GMS_IMPORT",
+                                "xml=$name stored=${dir.name}/$base packages=$pkgs"
+                            )
+                        } catch (e: Exception) {
+                            DebugLog.log("GMS_IMPORT", "xml=$name error=${e.message}")
+                        }
+                    }
                     name.endsWith(".tar.lz", ignoreCase = true) ||
                         name.endsWith(".tar", ignoreCase = true) ||
                         name.endsWith(".tgz", ignoreCase = true) ->
@@ -203,15 +255,15 @@ class GmsRepository {
         }
     }
 
-    private fun installCandidate(context: Context, userID: Int, apk: File): Boolean {
+    private fun installCandidate(context: Context, userID: Int, apk: File, entryName: String): Boolean {
         val pm = context.packageManager
         val pkg = pm.getPackageArchiveInfo(apk.absolutePath, 0)?.packageName
         if (pkg == null || !BlackBoxCore.get().isGooglePackage(pkg)) {
-            DebugLog.log("GMS_IMPORT", "user=$userID skipped=not-google-package pkg=$pkg")
+            DebugLog.log("GMS_IMPORT", "user=$userID skipped=not-google-package pkg=$pkg entry=$entryName")
             return false
         }
         if (!isArm64Compatible(apk)) {
-            DebugLog.log("GMS_IMPORT", "user=$userID skipped=abi pkg=$pkg")
+            DebugLog.log("GMS_IMPORT", "user=$userID skipped=abi pkg=$pkg entry=$entryName")
             return false
         }
         val result = BlackBoxCore.get().installPackageAsSystem(apk, userID)

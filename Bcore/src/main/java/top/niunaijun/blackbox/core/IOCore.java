@@ -148,12 +148,44 @@ public class IOCore {
             // GuestRoot): su is visible and executable, and the virtual
             // /data tree (other guest apps, /data/app, /data/adb) opens up.
             int guestUserId = BlackBoxCore.getUserId();
-            if (GuestRoot.isEnabled(guestUserId, packageName)) {
+            boolean rootOn = GuestRoot.isEnabled(guestUserId, packageName);
+            // Always export root state + log path so native hooks and
+            // the su helper can log [ROOT] lines for every guest process,
+            // on or off. ExecHook only installs when ROOT=1 (see
+            // ExecHook.cpp): root-off apps get no exec hook at all.
+            try {
+                android.system.Os.setenv("OPENPHONE_GUEST_ROOT", rootOn ? "1" : "0", true);
+                android.system.Os.setenv("OPENPHONE_GUEST_PKG", packageName, true);
+                android.system.Os.setenv("OPENPHONE_GUEST_USER", String.valueOf(guestUserId), true);
+                android.system.Os.setenv("OPENPHONE_VROOT",
+                        BEnvironment.getVirtualRoot().getAbsolutePath(), true);
+                android.system.Os.setenv("OPENPHONE_DEBUG_LOG",
+                        new File(BlackBoxCore.getContext().getFilesDir(),
+                                "openphone-debug.log").getAbsolutePath(), true);
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+            if (rootOn) {
                 guestRoot(rule, guestUserId, packageName);
             } else {
                 hideRoot(rule);
                 GuestRoot.logEvent("SU_DENY",
                         "package=" + packageName + " user=" + guestUserId + " root=off su=hidden");
+            }
+            // Comprehensive [ROOT] process-start line: toggle state,
+            // PATH the guest process actually sees, su binary presence.
+            try {
+                File nativeSu = GuestRoot.nativeSuFile();
+                GuestRoot.logEvent("ROOT", "process-start package=" + packageName
+                        + " user=" + guestUserId + " root=" + (rootOn ? "on" : "off")
+                        + " pid=" + Process.myPid()
+                        + " path=" + android.system.Os.getenv("PATH")
+                        + " nativeSu=" + (nativeSu == null ? "MISSING"
+                                : nativeSu.getAbsolutePath()
+                                        + " exists=" + nativeSu.exists()
+                                        + " executable=" + nativeSu.canExecute())
+                        + " rootbinSu=" + new File(GuestRoot.rootBinDir(), "su").exists());
+            } catch (Exception ignored) {
             }
             proc(rule);
         } catch (Exception e) {

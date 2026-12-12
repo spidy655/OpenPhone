@@ -664,12 +664,25 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
 
 
             PackageInfo packageArchiveInfo = BlackBoxCore.getPackageManager().getPackageArchiveInfo(apkFile.getAbsolutePath(), 0);
-            if (packageArchiveInfo == null) {
+            if (packageArchiveInfo == null
+                    && !option.isFlag(InstallOption.FLAG_VIRTUAL_SYSTEM)) {
                 return result.installError("getPackageArchiveInfo error.Please check whether APK is normal.");
+            }
+            if (packageArchiveInfo == null) {
+                // Virtual-system (GApps) install: the host PM returns null
+                // archive info when the APK's minSdk is above the host
+                // (e.g. Android 17 NikGapps GSF/overlay, minSdk 37, on an
+                // Android 16 phone). The virtual PM parses the manifest
+                // itself below, so install it systemically in the guest
+                // anyway and let the guest runtime be the judge; this is
+                // exactly the 2 skipped items in the NikGapps core zip.
+                Slog.w(TAG, "getPackageArchiveInfo null for virtual-system APK "
+                        + apkFile.getName() + " (minSdk may exceed host SDK "
+                        + android.os.Build.VERSION.SDK_INT + "); parsing directly");
             }
 
             
-            String packageName = packageArchiveInfo.packageName;
+            String packageName = packageArchiveInfo != null ? packageArchiveInfo.packageName : "";
             String hostPackageName = BlackBoxCore.getHostPkg();
             if (packageName.equals(hostPackageName)) {
                 return result.installError("Cannot clone BlackBox app from within BlackBox. This would create infinite recursion and is not allowed for security reasons.");
@@ -683,7 +696,7 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
             }
 
             boolean support = AbiUtils.isSupport(apkFile);
-            if (!support) {
+            if (!support && packageArchiveInfo != null) {
                 String msg = packageArchiveInfo.applicationInfo.loadLabel(BlackBoxCore.getPackageManager()) + "[" + packageArchiveInfo.packageName + "]";
                 return result.installError(packageArchiveInfo.packageName,
                         msg + "\n" + (BlackBoxCore.is64Bit() ? "The box does not support 32-bit Application" : "The box does not support 64-bit Application"));

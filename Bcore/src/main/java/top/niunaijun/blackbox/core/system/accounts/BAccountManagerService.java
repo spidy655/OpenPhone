@@ -57,6 +57,7 @@ import java.util.Objects;
 import black.com.android.internal.BRRstyleable;
 import black.com.android.internal.RstyleableStatic;
 import top.niunaijun.blackbox.BlackBoxCore;
+import top.niunaijun.blackbox.core.GuestRoot;
 import top.niunaijun.blackbox.core.env.BEnvironment;
 import top.niunaijun.blackbox.core.system.BProcessManagerService;
 import top.niunaijun.blackbox.core.system.ISystemService;
@@ -116,7 +117,14 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
     @Override
     public void onPackageInstalled(String packageName, int userId) {
-        loadAuthenticatorCache(packageName);
+        // Reload ALL authenticators: loadAuthenticatorCache clears the
+        // cache first, so reloading only the just-installed package
+        // wiped every other authenticator (including Google's) and
+        // "add account" then had nothing to offer.
+        loadAuthenticatorCache(null);
+        GuestRoot.logEvent("GMS_ACCOUNT", "packageInstalled=" + packageName
+                + " user=" + userId + " authenticators="
+                + mAuthenticatorCache.authenticators.keySet());
     }
 
     private void loadAccounts() {
@@ -199,17 +207,19 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
     @Override
     public AuthenticatorDescription[] getAuthenticatorTypes(int userId) throws RemoteException {
-        
-        BUserAccounts userAccounts = getUserAccounts(userId);
-        List<AuthenticatorDescription> authenticatorDescriptions = new ArrayList<>();
-        synchronized (userAccounts.lock) {
-            for (BAccount account : userAccounts.accounts) {
-                AuthenticatorInfo authenticatorInfo = mAuthenticatorCache.authenticators.get(account.account.type);
-                if (authenticatorInfo != null) {
-                    authenticatorDescriptions.add(authenticatorInfo.desc);
-                }
-            }
+        // All registered authenticators, like the real AccountManager.
+        // (Was: only types that already had an account, so with no
+        // account yet the list was empty and adding a Google account
+        // was impossible.)
+        if (mAuthenticatorCache.authenticators.isEmpty()) {
+            loadAuthenticatorCache(null);
         }
+        List<AuthenticatorDescription> authenticatorDescriptions = new ArrayList<>();
+        for (AuthenticatorInfo info : mAuthenticatorCache.authenticators.values()) {
+            authenticatorDescriptions.add(info.desc);
+        }
+        GuestRoot.logEvent("GMS_ACCOUNT", "getAuthenticatorTypes user=" + userId
+                + " types=" + mAuthenticatorCache.authenticators.keySet());
         return authenticatorDescriptions.toArray(new AuthenticatorDescription[]{});
     }
 
@@ -656,6 +666,9 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
     @Override
     public void addAccount(IAccountManagerResponse response, String accountType, String authTokenType, String[] requiredFeatures, boolean expectActivityLaunch, Bundle optionsIn, int userId) throws RemoteException {
+        GuestRoot.logEvent("GMS_ACCOUNT", "addAccount type=" + accountType
+                + " user=" + userId + " authenticators="
+                + mAuthenticatorCache.authenticators.keySet());
         if (response == null) throw new IllegalArgumentException("response is null");
         if (accountType == null) throw new IllegalArgumentException("accountType is null");
 
@@ -686,7 +699,12 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
     @Override
     public void addAccountAsUser(IAccountManagerResponse response, String accountType, String authTokenType, String[] requiredFeatures, boolean expectActivityLaunch, Bundle options, int userId) throws RemoteException {
-        
+        // Was an empty stub: add-account calls through this entry point
+        // silently did nothing.
+        GuestRoot.logEvent("GMS_ACCOUNT", "addAccountAsUser type=" + accountType
+                + " user=" + userId);
+        addAccount(response, accountType, authTokenType, requiredFeatures,
+                expectActivityLaunch, options, userId);
     }
 
     @Override
@@ -1545,8 +1563,13 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
             if (Log.isLoggable(TAG, Log.VERBOSE)) {
                 Log.v(TAG, "initiating bind to authenticator type " + mAccountType);
             }
+            GuestRoot.logEvent("GMS_ACCOUNT", "bindAuthenticator type="
+                    + mAccountType + " known="
+                    + mAuthenticatorCache.authenticators.containsKey(mAccountType));
             if (!bindToAuthenticator(mAccountType)) {
                 Log.d(TAG, "bind attempt failed for " + toDebugString());
+                GuestRoot.logEvent("GMS_ACCOUNT", "bindAuthenticator FAILED type="
+                        + mAccountType);
                 onError(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, "bind failure");
             }
         }

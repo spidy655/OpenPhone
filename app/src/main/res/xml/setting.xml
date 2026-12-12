@@ -33,6 +33,11 @@
                 android:summary="@string/guest_root_summary" />
 
             <Preference
+                android:key="root_self_test"
+                android:title="@string/root_self_test"
+                android:summary="@string/root_self_test_summary" />
+
+            <Preference
                 android:key="debug_log_export"
                 android:title="@string/debug_log_export"
                 android:summary="@string/debug_log_summary" />

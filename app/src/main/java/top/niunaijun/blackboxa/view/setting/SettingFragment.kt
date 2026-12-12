@@ -6,6 +6,9 @@ import androidx.preference.SwitchPreferenceCompat
 import androidx.appcompat.app.AlertDialog
 import androidx.preference.PreferenceFragmentCompat
 import top.niunaijun.blackbox.BlackBoxCore
+import top.niunaijun.blackbox.core.GuestRoot
+import top.niunaijun.blackbox.core.env.BEnvironment
+import java.io.File
 import top.niunaijun.blackboxa.R
 import top.niunaijun.blackboxa.app.AppManager
 import top.niunaijun.blackboxa.util.toast
@@ -44,6 +47,7 @@ class SettingFragment : PreferenceFragmentCompat() {
         }
 
         initGuestRoot()
+        initRootSelfTest()
         initDebugLog()
         initAospGuestTest()
     }
@@ -95,6 +99,89 @@ class SettingFragment : PreferenceFragmentCompat() {
                 .setMessage(R.string.guest_root_info)
                 .setPositiveButton(R.string.done, null)
                 .show()
+            true
+        }
+    }
+
+    /**
+     * Root self-test: runs the exact probes MiXplorer/MT Manager use
+     * against the virtual su (su -c id, interactive id + ls /data/data,
+     * ls /data/app) and logs pass/fail per probe as [ROOT] lines, so a
+     * phone test is decisive instead of guessing which app step fails.
+     * Runs from the host app process against the same native su binary
+     * guest apps exec; guest-process exec translation is logged
+     * separately as [ROOT] exec lines by ExecHook.
+     */
+    private fun initRootSelfTest() {
+        findPreference<Preference>("root_self_test")?.setOnPreferenceClickListener {
+            Thread {
+                val results = mutableListOf<String>()
+                fun probe(name: String, ok: Boolean, detail: String) {
+                    val line = "selftest probe=$name result=" +
+                        (if (ok) "PASS" else "FAIL") + " detail=" + detail
+                    DebugLog.log("ROOT", line)
+                    results.add((if (ok) "PASS " else "FAIL ") + name + ": " + detail)
+                }
+                try {
+                    val rootBin = GuestRoot.ensureSu()
+                    val nativeSu = GuestRoot.nativeSuFile()
+                    val su = GuestRoot.suFile()
+                    probe(
+                        "native-su-present",
+                        nativeSu != null && nativeSu.exists() && nativeSu.canExecute(),
+                        "nativeSu=" + (nativeSu?.absolutePath ?: "MISSING") +
+                            " rootbin=" + rootBin.absolutePath
+                    )
+                    val env = arrayOf(
+                        "OPENPHONE_VROOT=" + BEnvironment.getVirtualRoot().absolutePath,
+                        "OPENPHONE_GUEST_USER=0",
+                        "OPENPHONE_GUEST_PKG=selftest",
+                        "OPENPHONE_DEBUG_LOG=" +
+                            File(requireContext().filesDir, "openphone-debug.log").absolutePath,
+                        "PATH=" + rootBin.absolutePath + ":/system/bin:/system/xbin"
+                    )
+                    fun runSu(args: List<String>, stdin: String? = null): Pair<Int, String> {
+                        val proc = Runtime.getRuntime().exec(
+                            (listOf(su.absolutePath) + args).toTypedArray(), env
+                        )
+                        if (stdin != null) {
+                            proc.outputStream.use { it.write(stdin.toByteArray()) }
+                        } else {
+                            proc.outputStream.close()
+                        }
+                        val out = proc.inputStream.bufferedReader().readText()
+                        val err = proc.errorStream.bufferedReader().readText()
+                        val code = proc.waitFor()
+                        return code to (out + err).trim().replace("\n", " | ")
+                    }
+                    val (c1, o1) = runSu(listOf("-c", "id"))
+                    probe("su-c-id", c1 == 0 && o1.contains("uid=0(root)"), "exit=$c1 out=$o1")
+                    val (c2, o2) = runSu(listOf("-c", "ls /data/data"))
+                    probe("su-c-ls-data-data", c2 == 0, "exit=$c2 out=" + o2.take(200))
+                    val (c3, o3) = runSu(listOf("-c", "ls /data/app"))
+                    probe("su-c-ls-data-app", c3 == 0, "exit=$c3 out=" + o3.take(200))
+                    val (c4, o4) = runSu(
+                        emptyList(),
+                        "id\nls /data/data\nexit\n"
+                    )
+                    probe(
+                        "su-interactive",
+                        o4.contains("uid=0(root)"),
+                        "exit=$c4 out=" + o4.take(200)
+                    )
+                    val (c5, o5) = runSu(listOf("-v"))
+                    probe("su-version", c5 == 0 && o5.isNotEmpty(), "exit=$c5 out=$o5")
+                } catch (e: Exception) {
+                    probe("exception", false, e.javaClass.simpleName + ": " + e.message)
+                }
+                activity?.runOnUiThread {
+                    AlertDialog.Builder(requireContext())
+                        .setTitle(R.string.root_self_test)
+                        .setMessage(results.joinToString("\n\n"))
+                        .setPositiveButton(R.string.done, null)
+                        .show()
+                }
+            }.start()
             true
         }
     }

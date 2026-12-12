@@ -79,6 +79,8 @@
     <string name="guest_root_warning_title">Enable root for %1$s?</string>
     <string name="guest_root_warning">This gives %1$s virtual root inside the OpenPhone guest space only. It does not root your phone.\n\nThe app will get a working su and will be able to read and modify root-level files inside the guest space, including other guest apps\' data. A malicious app could misuse that. Only enable it for apps you trust.\n\nTakes effect after restarting the app. Turning it off again makes root completely absent for this app.</string>
     <string name="guest_root_enable">Enable</string>
+    <string name="root_self_test">Root self-test</string>
+    <string name="root_self_test_summary">Runs the su probes MiXplorer/MT use and logs pass/fail as [ROOT] lines.</string>
     <string name="app_root">Root access</string>
     <string name="app_root_on">Root ON for %1$s (guest space only). Restart the app.</string>
     <string name="app_root_off">Root OFF for %1$s. Restart the app.</string>

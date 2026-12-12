@@ -44,7 +44,16 @@ public class GmsCore {
     }
 
     public static boolean isGoogleAppOrService(String str) {
-        return GOOGLE_APP.contains(str) || GOOGLE_SERVICE.contains(str);
+        if (str == null) return false;
+        // NikGapps core ships a GmsCore RRO overlay
+        // (com.nikgapps.overlay.gmscore) alongside the Google packages;
+        // it is part of the GApps set the user imported, so accept it
+        // (installed as a virtual system app; an RRO targeting the host
+        // framework cannot actually apply inside the guest).
+        return GOOGLE_APP.contains(str) || GOOGLE_SERVICE.contains(str)
+                || str.startsWith("com.nikgapps.overlay.")
+                || str.startsWith("com.google.android.gms.")
+                || str.startsWith("com.google.android.gsf.");
     }
 
     private static InstallResult installPackages(Set<String> list, int userId) {

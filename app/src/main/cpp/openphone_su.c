@@ -67,7 +67,7 @@ static void log_line(const char *fmt, ...) {
     strftime(ts, sizeof(ts), "%Y-%m-%dT%H:%M:%S", &tmv);
     long off = tmv.tm_gmtoff;
     char line[4096];
-    int n = snprintf(line, sizeof(line), "%s.%03ld%+03ld:%02ld [SU_EXEC] ",
+    int n = snprintf(line, sizeof(line), "%s.%03ld%+03ld:%02ld [ROOT] su ",
                      ts, tp.tv_nsec / 1000000, off / 3600,
                      labs(off % 3600) / 60);
     va_list ap;
@@ -378,7 +378,12 @@ int main(int argc, char **argv) {
             strncat(joined, i ? " " : "", sizeof(joined) - strlen(joined) - 1);
             strncat(joined, argv[i], sizeof(joined) - strlen(joined) - 1);
         }
-        log_line("argv=%s", joined);
+        char cwd[1024] = "?";
+        if (!getcwd(cwd, sizeof(cwd))) snprintf(cwd, sizeof(cwd), "?");
+        log_line("argv=%s uid=%d cwd=%s pkg=%s vroot=%s user=%s path=%s",
+                 joined, (int)getuid(), cwd,
+                 getenv("OPENPHONE_GUEST_PKG") ?: "?",
+                 g_vroot, g_user, getenv("PATH") ?: "?");
     }
 
     if (strcmp(base, "busybox") == 0 || strcmp(base, "toybox") == 0) {
