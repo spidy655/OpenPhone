@@ -437,6 +437,24 @@ public class BPackageManager extends BlackManager<IBPackageManagerService> {
         return Collections.emptyList();
     }
 
+    /**
+     * Guest service discovery. GMS and Play Store resolve their own
+     * services constantly; without this the proxy delegated to the host
+     * package manager and the guest saw host components only.
+     */
+    public List<ResolveInfo> queryIntentServices(Intent intent, int flags, String resolvedType, int userId) {
+        try {
+            IBPackageManagerService service = getService();
+            if (service != null) {
+                return service.queryIntentServices(intent, flags, userId);
+            }
+            Log.w(TAG, "PackageManager service is null, returning empty list for queryIntentServices");
+        } catch (Throwable e) {
+            Log.e(TAG, "queryIntentServices failed", e);
+        }
+        return Collections.emptyList();
+    }
+
     public List<ResolveInfo> queryBroadcastReceivers(Intent intent, int flags, String resolvedType, int userId) {
         try {
             IBPackageManagerService service = getService();

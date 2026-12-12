@@ -167,6 +167,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
                         "package transact UNHOOKED->host " + method.getName()
                                 + " guest=" + BlackBoxCore.get().isBlackProcess()
                                 + " hooks=" + hookCount());
+            }
             boolean ok = transactBase(code, data, reply, flags);
             if (reply != null) reply.setDataPosition(0);
             return ok;
