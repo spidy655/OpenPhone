@@ -219,7 +219,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             reply.writeStringArray((String[]) result);
         } else if (result instanceof java.util.List) {
             reply.writeTypedObject(
-                    ParceledListSliceCompat.create((java.util.List) result), 0);
+                    (android.os.Parcelable) ParceledListSliceCompat.create((java.util.List) result), 0);
         } else if (result instanceof android.os.Parcelable) {
             reply.writeTypedObject((android.os.Parcelable) result, 0);
         } else {
