@@ -149,6 +149,11 @@ public class IAccountManagerProxy extends BinderInvocationStub {
 
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            // Android 15 signature: (Account, String, Bundle, String opPackageName)
+            if (args.length > 3 && args[3] instanceof String) {
+                return BAccountManager.get().addAccountExplicitly((Account) args[0],
+                        (String) args[1], (Bundle) args[2], (String) args[3]);
+            }
             return BAccountManager.get().addAccountExplicitly((Account) args[0], (String) args[1], (Bundle) args[2]);
         }
     }

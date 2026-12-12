@@ -262,15 +262,22 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     @Override
     public Account[] getAccountsAsUser(String accountType, int userId) throws RemoteException {
         BUserAccounts userAccounts = getUserAccounts(userId);
-        List<Account> accounts = new ArrayList<>();
-        synchronized (userAccounts.lock) {
-            for (BAccount account : userAccounts.accounts) {
-                if (account.account.type.equals(accountType)) {
-                    accounts.add(account.account);
-                }
-            }
+        if (userAccounts == null) {
+            return EMPTY_ACCOUNT_ARRAY;
         }
-        return accounts.toArray(new Account[]{});
+        Account[] accounts;
+        synchronized (userAccounts.lock) {
+            accounts = userAccounts.getAccountsByType(accountType);
+        }
+        if (accounts == null) {
+            return EMPTY_ACCOUNT_ARRAY;
+        }
+        // AOSP filters by the calling package's visibility; returning
+        // everything here disagreed with the other getters, so GMS saw
+        // a half-signed-in state. Never throws: getCallingPackageName()
+        // falls back instead.
+        return filterAccounts(userAccounts, Arrays.copyOf(accounts, accounts.length),
+                getCallingPackageName(), false);
     }
 
     @Override
@@ -349,6 +356,13 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     @Override
     public boolean addAccountExplicitly(Account account, String password, Bundle extras, int userId) throws RemoteException {
         return addAccountExplicitlyWithVisibility(account, password, extras, null, userId);
+    }
+
+    @Override
+    public boolean addAccountExplicitlyAsUser(Account account, String password, Bundle extras,
+                                              String opPackageName, int userId) throws RemoteException {
+        BUserAccounts accounts = getUserAccounts(userId);
+        return addAccountInternal(accounts, account, password, extras, null, opPackageName);
     }
 
     @Override
@@ -940,7 +954,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         
         BUserAccounts accounts = getUserAccounts(userId);
         return addAccountInternal(accounts, account, password, extras,
-                (Map<String, Integer>) packageToVisibility);
+                (Map<String, Integer>) packageToVisibility, null);
     }
 
     @Override
@@ -1004,7 +1018,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     }
 
     private boolean addAccountInternal(BUserAccounts accounts, Account account, String password,
-                                       Bundle extras, Map<String, Integer> packageToVisibility) {
+                                       Bundle extras, Map<String, Integer> packageToVisibility,
+                                       String opPackageName) {
         if (accounts == null) {
             accounts = new BUserAccounts();
         }
@@ -1038,6 +1053,10 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                     setAccountVisibility(account, info.desc.packageName,
                             AccountManager.VISIBILITY_VISIBLE, accounts);
                 }
+            }
+            if (opPackageName != null) {
+                setAccountVisibility(account, opPackageName,
+                        AccountManager.VISIBILITY_USER_MANAGED_VISIBLE, accounts);
             }
         }
         saveAllAccounts();
@@ -1569,13 +1588,38 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                     | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                     | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
                     | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION));
+            /* AOSP checkKeyIntentParceledCorrectly: the KEY_INTENT must
+             * survive a parcel round-trip. A crafted or mismatched intent
+             * used to be accepted as-is. */
+            Intent checkIntent;
+            try {
+                Bundle bundle = new Bundle();
+                bundle.putParcelable(AccountManager.KEY_INTENT, intent);
+                Parcel parcel = Parcel.obtain();
+                try {
+                    parcel.writeBundle(bundle);
+                    parcel.setDataPosition(0);
+                    Bundle restored = parcel.readBundle();
+                    checkIntent = restored == null
+                            ? null : restored.getParcelable(AccountManager.KEY_INTENT);
+                } finally {
+                    parcel.recycle();
+                }
+            } catch (Throwable t) {
+                Slog.w(TAG, "KEY_INTENT failed parcel check: " + t);
+                return false;
+            }
+            if (checkIntent == null) {
+                return false;
+            }
+
             long bid = Binder.clearCallingIdentity();
             try {
-                ResolveInfo resolveInfo = mPms.resolveActivity(intent, 0, null, mAccounts.userId);
+                ResolveInfo resolveInfo = mPms.resolveActivity(checkIntent, 0, null, mAccounts.userId);
                 if (resolveInfo == null) {
                     return false;
                 }
-                
+
                 return true;
             } finally {
                 Binder.restoreCallingIdentity(bid);

@@ -138,6 +138,18 @@ public class BAccountManager extends BlackManager<IBAccountManagerService> {
         }
     }
 
+    public boolean addAccountExplicitly(Account account, String password, Bundle extras,
+                                        String opPackageName) {
+        try {
+            return getService().addAccountExplicitlyAsUser(account, password, extras,
+                    opPackageName, BActivityThread.getUserId());
+        } catch (Throwable e) {
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
+        }
+        return false;
+    }
+
     public boolean addAccountExplicitly(Account account, String password, Bundle extras) {
         try {
             return getService().addAccountExplicitly(account, password, extras, BActivityThread.getUserId());

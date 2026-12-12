@@ -23,6 +23,11 @@ interface IBAccountManagerService {
     void getAccountsByFeatures(in IAccountManagerResponse response, String accountType,
         in String[] features, int userId);
     boolean addAccountExplicitly(in Account account, String password, in Bundle extras, int userId);
+    /* Same, but the caller package is known: Android 15 passes opPackageName
+     * to addAccountExplicitly, and without it no visibility row can be
+     * written for the app that created the account. */
+    boolean addAccountExplicitlyAsUser(in Account account, String password, in Bundle extras,
+            String opPackageName, int userId);
     void removeAccountAsUser(in IAccountManagerResponse response, in Account account,
         boolean expectActivityLaunch, int userId);
     boolean removeAccountExplicitly(in Account account, int userId);
