@@ -143,15 +143,9 @@ public abstract class BinderInvocationStub extends ClassInvocationStub {
         return (IInterface) getProxyInvocation();
     }
 
-    @Override
-    public void dump(@NonNull FileDescriptor fd, @Nullable String[] args) throws RemoteException {
-        if (mBaseBinder != null) mBaseBinder.dump(fd, args);
-    }
-
-    @Override
-    public void dumpAsync(@NonNull FileDescriptor fd, @Nullable String[] args) throws RemoteException {
-        if (mBaseBinder != null) mBaseBinder.dumpAsync(fd, args);
-    }
+    // Binder.dump/dumpAsync/linkToDeath are final in android.os.Binder
+    // and cannot delegate to the base binder. Local binder never dies
+    // while this process lives, so linkToDeath no-op semantics are fine.
 
     /** Binder.transact() is final and dispatches here. Default:
      * delegate the parcel to the host service binder. Subclasses
@@ -167,11 +161,6 @@ public abstract class BinderInvocationStub extends ClassInvocationStub {
                                          Parcel reply, int flags)
             throws RemoteException {
         return mBaseBinder != null && mBaseBinder.transact(code, data, reply, flags);
-    }
-
-    @Override
-    public void linkToDeath(@NonNull DeathRecipient recipient, int flags) throws RemoteException {
-        if (mBaseBinder != null) mBaseBinder.linkToDeath(recipient, flags);
     }
 
     @Override
