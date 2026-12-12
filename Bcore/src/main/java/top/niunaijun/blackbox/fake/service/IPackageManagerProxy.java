@@ -323,7 +323,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             try {
                 data.setDataPosition(0);
                 for (int i = 0; i < headerInts; i++) data.readInt();
-                String token = data.readString16();
+                String token = readString16(data);
                 if (token != null && token.contains(".")) return token;
             } catch (Throwable ignored) {
             }
@@ -334,11 +334,61 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             data.setDataPosition(0);
             data.readInt();
             data.readInt();
-            data.readString16();
+            readString16(data);
         } catch (Throwable ignored) {
             data.setDataPosition(0);
         }
         return null;
+    }
+
+
+    // Parcel String16 methods are hidden API (absent from compile
+    // stubs) but AIDL Stub$Proxy uses writeString16/writeString16Array
+    // for String/String[] args, so call them reflectively.
+    private static java.lang.reflect.Method parcelMethod(String name, Class<?>... sig) {
+        try {
+            java.lang.reflect.Method m = android.os.Parcel.class.getDeclaredMethod(name, sig);
+            m.setAccessible(true);
+            return m;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    private static String readString16(android.os.Parcel data) {
+        try {
+            java.lang.reflect.Method m = parcelMethod("readString16");
+            if (m != null) return (String) m.invoke(data);
+        } catch (Throwable ignored) {
+        }
+        return data.readString();
+    }
+
+    private static String[] createString16Array(android.os.Parcel data) {
+        try {
+            java.lang.reflect.Method m = parcelMethod("createString16Array");
+            if (m != null) return (String[]) m.invoke(data);
+        } catch (Throwable ignored) {
+        }
+        return data.createStringArray();
+    }
+
+    private static void writeString16(android.os.Parcel reply, String value) {
+        try {
+            java.lang.reflect.Method m = parcelMethod("writeString16", String.class);
+            if (m != null) { m.invoke(reply, value); return; }
+        } catch (Throwable ignored) {
+        }
+        reply.writeString(value);
+    }
+
+    private static void writeString16Array(android.os.Parcel reply, String[] value) {
+        try {
+            java.lang.reflect.Method m = parcelMethod("writeString16Array", String[].class);
+            if (m != null) { m.invoke(reply, (Object) value); return; }
+        } catch (Throwable ignored) {
+        }
+        reply.writeStringArray(value);
     }
 
     private static Object[] decodeArgs(Method method, android.os.Parcel data) {
@@ -346,11 +396,11 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         Object[] args = new Object[types.length];
         for (int i = 0; i < types.length; i++) {
             Class<?> t = types[i];
-            if (t == String.class) args[i] = data.readString16();
+            if (t == String.class) args[i] = readString16(data);
             else if (t == int.class || t == Integer.class) args[i] = data.readInt();
             else if (t == long.class || t == Long.class) args[i] = data.readLong();
             else if (t == boolean.class || t == Boolean.class) args[i] = data.readInt() != 0;
-            else if (t == String[].class) args[i] = data.createString16Array();
+            else if (t == String[].class) args[i] = createString16Array(data);
             else if (android.os.IBinder.class.isAssignableFrom(t)) {
                 android.os.IBinder b = data.readStrongBinder();
                 args[i] = b;
@@ -380,9 +430,9 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         } else if (rt == boolean.class || rt == Boolean.class) {
             reply.writeInt(Boolean.TRUE.equals(result) ? 1 : 0);
         } else if (rt == String.class) {
-            reply.writeString16((String) result);
+            writeString16(reply, (String) result);
         } else if (rt == String[].class) {
-            reply.writeString16Array((String[]) result);
+            writeString16Array(reply, (String[]) result);
         } else if (result instanceof java.util.List) {
             reply.writeTypedObject(
                     (android.os.Parcelable) ParceledListSliceCompat.create((java.util.List) result), 0);
