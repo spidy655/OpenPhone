@@ -63,6 +63,12 @@ public abstract class ClassInvocationStub extends android.os.Binder
             // Was silent: locale/role proxies never installed on
             // Android 16 and nothing in the log said so.
             sFailedProxies.add(getClass().getSimpleName());
+            try {
+                top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_PROXY",
+                        "injectHook SKIPPED proxy=" + getClass().getSimpleName()
+                                + " reason=getWho-null hooks=0");
+            } catch (Throwable ignored) {
+            }
             return;
         }
         mProxyInvocation = Proxy.newProxyInstance(mBase.getClass().getClassLoader(), MethodParameterUtils.getAllInterface(mBase.getClass()), this);
@@ -74,6 +80,13 @@ public abstract class ClassInvocationStub extends android.os.Binder
         Class<?>[] declaredClasses = this.getClass().getDeclaredClasses();
         for (Class<?> declaredClass : declaredClasses) {
             initAnnotation(declaredClass);
+        }
+        try {
+            top.niunaijun.blackbox.core.GuestRoot.logVerbose("GMS_PROXY",
+                    "injectHook proxy=" + getClass().getSimpleName()
+                            + " hooks=" + mMethodHookMap.size()
+                            + " guest=" + BlackBoxCore.get().isBlackProcess());
+        } catch (Throwable ignored) {
         }
         ScanClass scanClass = this.getClass().getAnnotation(ScanClass.class);
         if (scanClass != null) {
@@ -116,6 +129,11 @@ public abstract class ClassInvocationStub extends android.os.Binder
 
     protected void addMethodHook(String name, MethodHook methodHook) {
         mMethodHookMap.put(name, methodHook);
+    }
+
+    /** Number of registered method hooks (diagnostics). */
+    public int hookCount() {
+        return mMethodHookMap.size();
     }
 
     protected boolean hasMethodHook(String name) {

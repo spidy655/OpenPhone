@@ -160,9 +160,13 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             // guest apps get garbage from every unhooked PM call.
             data.setDataPosition(0);
             if (method != null) {
+                // MethodHook.isEnable() is false outside guest processes, so
+                // the host app's own PM calls also land here. Without this
+                // flag the log is unreadable and hides real guest gaps.
                 top.niunaijun.blackbox.core.GuestRoot.logVerbose("GMS_PROXY",
-                        "package transact UNHOOKED->host " + method.getName());
-            }
+                        "package transact UNHOOKED->host " + method.getName()
+                                + " guest=" + BlackBoxCore.get().isBlackProcess()
+                                + " hooks=" + hookCount());
             boolean ok = transactBase(code, data, reply, flags);
             if (reply != null) reply.setDataPosition(0);
             return ok;
@@ -502,6 +506,69 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             ResolveInfo resolveInfo = BlackBoxCore.getBPackageManager().resolveService(intent, flags, resolvedType, BlackBoxCore.getUserId());
             if (resolveInfo != null) {
                 return resolveInfo;
+            }
+            return method.invoke(who, args);
+        }
+    }
+
+    @ProxyMethod("queryIntentServices")
+    public static class QueryIntentServices extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            Intent intent = (Intent) args[0];
+            String resolvedType = (String) args[1];
+            int flags = MethodParameterUtils.toInt(args[2]);
+            try {
+                java.util.List<ResolveInfo> list = BlackBoxCore.getBPackageManager()
+                        .queryIntentServices(intent, flags, resolvedType, BlackBoxCore.getUserId());
+                if (list != null && !list.isEmpty()) {
+                    return ParceledListSliceCompat.create(list);
+                }
+            } catch (Throwable t) {
+                top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_PROXY",
+                        "package queryIntentServices FAILED " + t);
+            }
+            return method.invoke(who, args);
+        }
+    }
+
+    @ProxyMethod("queryIntentActivities")
+    public static class QueryIntentActivities extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            Intent intent = (Intent) args[0];
+            String resolvedType = (String) args[1];
+            int flags = MethodParameterUtils.toInt(args[2]);
+            try {
+                java.util.List<ResolveInfo> list = BlackBoxCore.getBPackageManager()
+                        .queryIntentActivities(intent, flags, resolvedType, BlackBoxCore.getUserId());
+                if (list != null && !list.isEmpty()) {
+                    return ParceledListSliceCompat.create(list);
+                }
+            } catch (Throwable t) {
+                top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_PROXY",
+                        "package queryIntentActivities FAILED " + t);
+            }
+            return method.invoke(who, args);
+        }
+    }
+
+    @ProxyMethod("resolveActivity")
+    public static class ResolveActivity extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            Intent intent = (Intent) args[0];
+            String resolvedType = (String) args[1];
+            int flags = MethodParameterUtils.toInt(args[2]);
+            try {
+                ResolveInfo info = BlackBoxCore.getBPackageManager()
+                        .resolveActivity(intent, flags, resolvedType, BlackBoxCore.getUserId());
+                if (info != null) {
+                    return info;
+                }
+            } catch (Throwable t) {
+                top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_PROXY",
+                        "package resolveActivity FAILED " + t);
             }
             return method.invoke(who, args);
         }

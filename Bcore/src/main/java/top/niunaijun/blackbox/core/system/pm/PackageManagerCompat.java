@@ -309,6 +309,16 @@ public class PackageManagerCompat {
         // libs (MT libmtprotect) read it without a flags check.
         if (ai.metaData == null) ai.metaData = new android.os.Bundle();
         ai.dataDir = BEnvironment.getDataDir(ai.packageName, userId).getAbsolutePath();
+        // Play Store crashed with "Cannot access credential-protected data
+        // from direct boot" when these directories did not exist yet.
+        try {
+            FileUtils.mkdirs(new File(ai.dataDir).getParentFile());
+            FileUtils.mkdirs(ai.dataDir);
+            File deDir = BEnvironment.getDeDataDir(ai.packageName, userId);
+            FileUtils.mkdirs(deDir.getParentFile());
+            FileUtils.mkdirs(deDir);
+        } catch (Throwable ignored) {
+        }
         if (p.installOption.isFlag(InstallOption.FLAG_VIRTUAL_SYSTEM)) {
             // System (priv-app) package inside the virtual space:
             // guest apps see FLAG_SYSTEM and isPrivilegedApp() true.
