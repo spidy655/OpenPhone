@@ -223,7 +223,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         } else if (result instanceof android.os.Parcelable) {
             reply.writeTypedObject((android.os.Parcelable) result, 0);
         } else {
-            reply.writeTypedObject(null, 0);
+            reply.writeTypedObject((android.os.Parcelable) null, 0);
         }
     }
 
