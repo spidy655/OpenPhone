@@ -39,9 +39,13 @@ public class CopyExecutor implements Executor {
     @Override
     public int exec(BPackageSettings ps, InstallOption option, int userId) {
         try {
+            // FLAG_SYSTEM (clone-from-host, e.g. MT Manager) used to
+            // fall through both branches and got NO native lib copy at
+            // all, so the guest had no loadable .so and the app died
+            // with UnsatisfiedLinkError before its first frame.
             if (option.isFlag(InstallOption.FLAG_VIRTUAL_SYSTEM)) {
                 NativeUtils.copyNativeLib(new File(ps.pkg.baseCodePath), BEnvironment.getPrivAppLibDir(ps.pkg.packageName));
-            } else if (!option.isFlag(InstallOption.FLAG_SYSTEM)) {
+            } else {
                 NativeUtils.copyNativeLib(new File(ps.pkg.baseCodePath), BEnvironment.getAppLibDir(ps.pkg.packageName));
             }
         } catch (Exception e) {

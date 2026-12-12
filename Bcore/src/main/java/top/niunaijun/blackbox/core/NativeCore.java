@@ -32,6 +32,9 @@ public class NativeCore {
 
     public static native void addIORule(String targetPath, String relocatePath);
 
+    /** Drop every native IO rule (called before a guest process re-binds). */
+    public static native void clearIORules();
+
     public static native void hideXposed();
 
     public static native boolean disableHiddenApi();

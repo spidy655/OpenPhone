@@ -28,8 +28,13 @@ public class BAccountManager extends BlackManager<IBAccountManagerService> {
     public String getPassword(Account account) {
         try {
             return getService().getPassword(account, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
         return null;
     }
@@ -38,8 +43,13 @@ public class BAccountManager extends BlackManager<IBAccountManagerService> {
     public String getUserData(Account account, String key) {
         try {
             return getService().getUserData(account, key, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
         return null;
     }
@@ -47,8 +57,13 @@ public class BAccountManager extends BlackManager<IBAccountManagerService> {
     public AuthenticatorDescription[] getAuthenticatorTypes() {
         try {
             return getService().getAuthenticatorTypes(BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
         return null;
     }
@@ -56,8 +71,13 @@ public class BAccountManager extends BlackManager<IBAccountManagerService> {
     public Account[] getAccountsForPackage(String packageName, int uid) {
         try {
             return getService().getAccountsForPackage(packageName, uid, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
         return null;
     }
@@ -65,8 +85,13 @@ public class BAccountManager extends BlackManager<IBAccountManagerService> {
     public Account[] getAccountsByTypeForPackage(String type, String packageName) {
         try {
             return getService().getAccountsByTypeForPackage(type, packageName, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
         return null;
     }
@@ -74,8 +99,13 @@ public class BAccountManager extends BlackManager<IBAccountManagerService> {
     public Account[] getAccountsAsUser(String type) {
         try {
             return getService().getAccountsAsUser(type, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
         return null;
     }
@@ -84,8 +114,13 @@ public class BAccountManager extends BlackManager<IBAccountManagerService> {
                                             String[] features) {
         try {
             getService().getAccountByTypeAndFeatures(response, accountType, features, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
     }
     
@@ -93,16 +128,26 @@ public class BAccountManager extends BlackManager<IBAccountManagerService> {
                                String[] features) {
         try {
             getService().getAccountsByFeatures(response, accountType, features, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
     }
 
     public boolean addAccountExplicitly(Account account, String password, Bundle extras) {
         try {
             return getService().addAccountExplicitly(account, password, extras, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
         return false;
     }
@@ -111,16 +156,26 @@ public class BAccountManager extends BlackManager<IBAccountManagerService> {
                              boolean expectActivityLaunch) {
         try {
             getService().removeAccountAsUser(response, account, expectActivityLaunch, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
     }
 
     public boolean removeAccountExplicitly(Account account) {
         try {
             return getService().removeAccountExplicitly(account, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
         return false;
     }
@@ -129,24 +184,39 @@ public class BAccountManager extends BlackManager<IBAccountManagerService> {
                            int userFrom, int userTo) {
         try {
             getService().copyAccountToUser(response, account, userFrom, userTo);
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
     }
 
     public void invalidateAuthToken(String accountType, String authToken) {
         try {
             getService().invalidateAuthToken(accountType, authToken, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
     }
 
     public String peekAuthToken(Account account, String authTokenType) {
         try {
             return getService().peekAuthToken(account, authTokenType, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
         return null;
     }
@@ -154,8 +224,13 @@ public class BAccountManager extends BlackManager<IBAccountManagerService> {
     public void setAuthToken(Account account, String authTokenType, String authToken) {
         try {
             getService().setAuthToken(account, authTokenType, authToken, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
     }
 
@@ -163,32 +238,52 @@ public class BAccountManager extends BlackManager<IBAccountManagerService> {
     public void setPassword(Account account, String password) {
         try {
             getService().setPassword(account, password, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
     }
 
     public void clearPassword(Account account) {
         try {
             getService().clearPassword(account, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
     }
 
     public void setUserData(Account account, String key, String value) {
         try {
             getService().setUserData(account, key, value, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
     }
 
     public void updateAppPermission(Account account, String authTokenType, int uid, boolean value) {
         try {
             getService().updateAppPermission(account, authTokenType, uid, value);
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
     }
 
@@ -197,8 +292,13 @@ public class BAccountManager extends BlackManager<IBAccountManagerService> {
                       Bundle options) {
         try {
             getService().getAuthToken(response, account, authTokenType, notifyOnAuthFailure, expectActivityLaunch, options, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
     }
 
@@ -207,8 +307,13 @@ public class BAccountManager extends BlackManager<IBAccountManagerService> {
                     Bundle options) {
         try {
             getService().addAccount(response, accountType, authTokenType, requiredFeatures, expectActivityLaunch, options, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
     }
 
@@ -217,8 +322,13 @@ public class BAccountManager extends BlackManager<IBAccountManagerService> {
                           Bundle options) {
         try {
             getService().addAccountAsUser(response, accountType, authTokenType, requiredFeatures, expectActivityLaunch, options, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
     }
 
@@ -226,8 +336,13 @@ public class BAccountManager extends BlackManager<IBAccountManagerService> {
                            String authTokenType, boolean expectActivityLaunch, Bundle options) {
         try {
             getService().updateCredentials(response, account, authTokenType, expectActivityLaunch, options, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
     }
 
@@ -235,8 +350,13 @@ public class BAccountManager extends BlackManager<IBAccountManagerService> {
                         boolean expectActivityLaunch) {
         try {
             getService().editProperties(response, accountType, expectActivityLaunch, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
     }
 
@@ -244,16 +364,26 @@ public class BAccountManager extends BlackManager<IBAccountManagerService> {
                                   Bundle options, boolean expectActivityLaunch) {
         try {
             getService().confirmCredentialsAsUser(response, account, options, expectActivityLaunch, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
     }
 
     public boolean accountAuthenticated(Account account) {
         try {
             return getService().accountAuthenticated(account, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
         return false;
     }
@@ -262,8 +392,13 @@ public class BAccountManager extends BlackManager<IBAccountManagerService> {
                            String authTokenType) {
         try {
             getService().getAuthTokenLabel(response, accountType, authTokenType, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
     }
 
@@ -271,8 +406,13 @@ public class BAccountManager extends BlackManager<IBAccountManagerService> {
     public Map getPackagesAndVisibilityForAccount(Account account) {
         try {
             return getService().getPackagesAndVisibilityForAccount(account, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
         return null;
     }
@@ -281,8 +421,13 @@ public class BAccountManager extends BlackManager<IBAccountManagerService> {
                                                Map visibility) {
         try {
             return getService().addAccountExplicitlyWithVisibility(account, password, extras, visibility, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
         return false;
     }
@@ -290,8 +435,13 @@ public class BAccountManager extends BlackManager<IBAccountManagerService> {
     public boolean setAccountVisibility(Account account, String packageName, int newVisibility) {
         try {
             return getService().setAccountVisibility(account, packageName, newVisibility, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
         return false;
     }
@@ -299,8 +449,13 @@ public class BAccountManager extends BlackManager<IBAccountManagerService> {
     public int getAccountVisibility(Account account, String packageName) {
         try {
             return getService().getAccountVisibility(account, packageName, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
         
         return 3;
@@ -310,8 +465,13 @@ public class BAccountManager extends BlackManager<IBAccountManagerService> {
     public Map getAccountsAndVisibilityForPackage(String packageName, String accountType) {
         try {
             return getService().getAccountsAndVisibilityForPackage(packageName, accountType, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
         return null;
     }
@@ -319,16 +479,26 @@ public class BAccountManager extends BlackManager<IBAccountManagerService> {
     public void registerAccountListener(String[] accountTypes, String opPackageName) {
         try {
             getService().registerAccountListener(accountTypes, opPackageName, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
     }
 
     public void unregisterAccountListener(String[] accountTypes, String opPackageName) {
         try {
             getService().unregisterAccountListener(accountTypes, opPackageName, BActivityThread.getUserId());
-        } catch (RemoteException e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            // getService() can return null (service not created yet,
+            // rate limited, binder dead) and only RemoteException was
+            // caught, so a transient hiccup during sign-in crashed the
+            // caller instead of returning an error.
+            top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_ACCOUNT",
+                    "BAccountManager call failed: " + e);
         }
     }
 }

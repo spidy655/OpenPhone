@@ -185,6 +185,12 @@
             android:exported="false" />
         <activity android:name=".view.setting.SettingActivity" />
         <activity android:name=".view.gms.GmsManagerActivity" />
+        <!-- Guest-side account picker: the framework one does not exist
+             inside the guest, so "add account" used to bounce to the
+             host AccountManager. -->
+        <activity
+            android:name=".view.account.GuestChooseAccountActivity"
+            android:exported="false" />
         <activity
             android:name=".view.main.WelcomeActivity"
             android:exported="true"

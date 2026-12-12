@@ -39,10 +39,25 @@ public class IOCore {
     }
 
     
+    /** Forget every rule (Java + native). Called at the start of each
+     * enableRedirect so a re-bind in a live process picks up the new
+     * root state instead of silently keeping the old "-fake" rules. */
+    public void resetRedirects() {
+        mRedirectMap.clear();
+        mTrieTree.clear();
+        sBlackTree.clear();
+        try {
+            NativeCore.clearIORules();
+        } catch (Throwable ignored) {
+        }
+    }
+
     public void addRedirect(String origPath, String redirectPath) {
-        if (TextUtils.isEmpty(origPath) || TextUtils.isEmpty(redirectPath) || mRedirectMap.get(origPath) != null)
+        if (TextUtils.isEmpty(origPath) || TextUtils.isEmpty(redirectPath))
             return;
-        
+        // No "already present" early return: a second bind must be able
+        // to REPLACE a rule (root toggled on after the process started
+        // root-off kept the "-fake" mapping and root never appeared).
         mTrieTree.add(origPath);
         mRedirectMap.put(origPath, redirectPath);
         File redirectFile = new File(redirectPath);
@@ -153,10 +168,9 @@ public class IOCore {
             } catch (Throwable ignored) {
             }
             File[] apks = apkList.toArray(new File[0]);
-            String[] entries = {
-                    "lib/arm64-v8a/" + rest, "lib/arm64/" + rest,
-                    "lib/armeabi-v7a/" + rest, "lib/x86_64/" + rest,
-            };
+            String[] entries = android.os.Process.is64Bit()
+                    ? new String[]{"lib/arm64-v8a/" + rest, "lib/arm64/" + rest}
+                    : new String[]{"lib/armeabi-v7a/" + rest, "lib/armeabi/" + rest};
             for (File apk : apks) {
                 if (!apk.isFile()) continue;
                 try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(apk)) {
@@ -210,8 +224,13 @@ public class IOCore {
                             || !name.endsWith(".so")) continue;
                     String[] seg = name.split("/");
                     if (seg.length != 3) continue;
-                    if (!seg[1].equals("arm64-v8a")
-                            && !seg[1].equals("armeabi-v7a")) continue;
+                    // Only the ABI this process can actually dlopen.
+                    // Both ABIs used to be written to the same flat
+                    // file name, so zip entry order decided which one
+                    // won and a 32-bit ELF could end up in a 64-bit
+                    // process (MT Manager: System.loadLibrary failed
+                    // before the first frame).
+                    if (!seg[1].equals(preferredAbi())) continue;
                     File out = new File(libDir, seg[2]);
                     if (out.isFile() && out.length() == e.getSize()) {
                         present++;
@@ -243,6 +262,11 @@ public class IOCore {
             GuestRoot.logEvent("ROOT", "guest libs extract FAILED pkg="
                     + pkg + " error=" + t);
         }
+    }
+
+    /** ABI this guest process can load. */
+    private static String preferredAbi() {
+        return android.os.Process.is64Bit() ? "arm64-v8a" : "armeabi-v7a";
     }
 
     public String redirectPath(String path) {
@@ -305,8 +329,21 @@ public class IOCore {
         Set<String> blackRule = new HashSet<>();
         String packageName = context.getPackageName();
 
+        // A re-bind (or a root toggle) must start from a clean rule set.
+        resetRedirects();
+
+        ApplicationInfo packageInfo;
         try {
-            ApplicationInfo packageInfo = BlackBoxCore.getBPackageManager().getApplicationInfo(packageName, PackageManager.GET_META_DATA, BlackBoxCore.getUserId());
+            packageInfo = BlackBoxCore.getBPackageManager().getApplicationInfo(packageName, PackageManager.GET_META_DATA, BlackBoxCore.getUserId());
+        } catch (Throwable t) {
+            // Never leave the process without env/root state just
+            // because the virtual PM lookup failed: fall back to the
+            // context's own ApplicationInfo and log it.
+            GuestRoot.logEvent("ROOT", "getApplicationInfo FAILED pkg=" + packageName + " err=" + t);
+            packageInfo = context.getApplicationInfo();
+        }
+
+        try {
             int systemUserId = BlackBoxCore.getHostUserId();
             rule.put(String.format("/data/data/%s/lib", packageName), packageInfo.nativeLibraryDir);
             rule.put(String.format("/data/user/%d/%s/lib", systemUserId, packageName), packageInfo.nativeLibraryDir);
@@ -352,6 +389,7 @@ public class IOCore {
             try {
                 android.system.Os.setenv("OPENPHONE_GUEST_ROOT", rootOn ? "1" : "0", true);
                 android.system.Os.setenv("OPENPHONE_GUEST_PKG", packageName, true);
+                android.system.Os.setenv("OPENPHONE_HOST_PKG", BlackBoxCore.getHostPkg(), true);
                 android.system.Os.setenv("OPENPHONE_GUEST_USER", String.valueOf(guestUserId), true);
                 android.system.Os.setenv("OPENPHONE_VROOT",
                         BEnvironment.getVirtualRoot().getAbsolutePath(), true);
@@ -365,15 +403,13 @@ public class IOCore {
             } catch (Exception e) {
                 e.printStackTrace();
             }
+            // Native libs must be extracted for EVERY guest app, not
+            // only root-enabled ones: cloned apps (FLAG_SYSTEM) never
+            // got a lib copy and System.loadLibrary() failed before
+            // the first frame (MT Manager).
+            ensureGuestLibsExtracted(packageName, packageInfo);
             if (rootOn) {
                 guestRoot(rule, guestUserId, packageName);
-                // Root helpers (MiXplorer libmixr.so --daemon) are
-                // exec'd inside the su shell, where only the native
-                // su resolver runs and it cannot unzip. Pre-extract
-                // this app's native libs into the guest lib dir so
-                // that resolver finds them (self-test passed while
-                // the real guest exec still got exit 127).
-                ensureGuestLibsExtracted(packageName, packageInfo);
             } else {
                 hideRoot(rule);
                 GuestRoot.logEvent("SU_DENY",
@@ -401,8 +437,12 @@ public class IOCore {
             }
             proc(rule);
             guestIdentity(rule, packageName);
-        } catch (Exception e) {
+        } catch (Throwable e) {
+            // Previously this only went to logcat, so the exported debug
+            // log showed NO [ROOT] process-start line at all and the
+            // failure was invisible.
             e.printStackTrace();
+            GuestRoot.logEvent("ROOT", "enableRedirect FAILED pkg=" + packageName + " err=" + e);
         }
         for (String key : rule.keySet()) {
             get().addRedirect(key, rule.get(key));
@@ -459,6 +499,7 @@ public class IOCore {
             String path = android.system.Os.getenv("PATH");
             android.system.Os.setenv("PATH",
                     rootBin.getAbsolutePath() + (path == null ? "" : ":" + path), true);
+            patchJavaPath(rootBin.getAbsolutePath());
             android.system.Os.setenv("OPENPHONE_GUEST_USER", String.valueOf(guestUserId), true);
             android.system.Os.setenv("OPENPHONE_VROOT", vroot.getAbsolutePath(), true);
             android.system.Os.setenv("OPENPHONE_GUEST_PKG", packageName, true);
@@ -474,6 +515,36 @@ public class IOCore {
     }
 
     /**
+     * java.lang.ProcessEnvironment caches the C environment once, in its
+     * static initialiser, so Os.setenv("PATH") is invisible to
+     * Runtime.exec()/ProcessBuilder and a bare `su` was never found in
+     * <vroot>/rootbin. Patch the Java-visible map as well.
+     */
+    private static void patchJavaPath(String rootBin) {
+        try {
+            Class<?> pe = Class.forName("java.lang.ProcessEnvironment");
+            for (String fieldName : new String[]{"theEnvironment", "theCaseInsensitiveEnvironment"}) {
+                try {
+                    java.lang.reflect.Field f = pe.getDeclaredField(fieldName);
+                    f.setAccessible(true);
+                    Object value = f.get(null);
+                    if (!(value instanceof Map)) continue;
+                    @SuppressWarnings("unchecked")
+                    Map<String, String> env = (Map<String, String>) value;
+                    String cur = env.get("PATH");
+                    if (cur == null) {
+                        cur = android.system.Os.getenv("PATH");
+                    }
+                    env.put("PATH", rootBin + (cur == null ? "" : ":" + cur));
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable t) {
+            GuestRoot.logEvent("ROOT", "java PATH patch FAILED err=" + t);
+        }
+    }
+
+    /**
      * Consistent guest identity in /proc for apps whose native
      * anti-virtualisation check aborts on sight of the host (MT
      * Manager: [GUEST_EXIT] via=abort ~2s after launch, root off,
@@ -485,10 +556,14 @@ public class IOCore {
      * If MT still aborts, [GUEST_EXIT] callerLib names the checker.
      */
     private void guestIdentity(Map<String, String> rule, String packageName) {
-        if (!"bin.mt.plus".equals(packageName)) return;
+        // Applies to every guest app (it used to be MT Manager only):
+        // the native open() hook now regenerates these files on each
+        // read, so the sanitised view stays in sync with the live
+        // process instead of being a bind-time snapshot that still
+        // named the host package.
         try {
             int pid = Process.myPid();
-            File dir = BEnvironment.getProcDir(BlackBoxCore.getAppPid());
+            File dir = BEnvironment.getProcDir(pid);
             String hostPkg = BlackBoxCore.getHostPkg();
             File maps = new File(dir, "maps");
             StringBuilder out = new StringBuilder();

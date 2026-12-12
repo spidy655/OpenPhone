@@ -105,8 +105,20 @@ void init(JNIEnv *env, jobject clazz, jint api_level) {
 void addIORule(JNIEnv *env, jclass clazz, jstring target_path,
                jstring relocate_path) {
     ALOGD("set addIORule");
-    IO::addRule(env->GetStringUTFChars(target_path, JNI_FALSE),
-                env->GetStringUTFChars(relocate_path, JNI_FALSE));
+    /* IO::addRule copies both strings (strdup) and owns them, so the
+     * JNI UTF buffers can be released here. The old code kept the raw
+     * GetStringUTFChars pointers for the process lifetime. */
+    const char *target = env->GetStringUTFChars(target_path, JNI_FALSE);
+    const char *relocate = env->GetStringUTFChars(relocate_path, JNI_FALSE);
+    IO::addRule(target, relocate);
+    env->ReleaseStringUTFChars(target_path, target);
+    env->ReleaseStringUTFChars(relocate_path, relocate);
+}
+
+void clearIORules(JNIEnv *env, jclass clazz) {
+    (void) env;
+    (void) clazz;
+    IO::clearRules();
 }
 
 void enableIO(JNIEnv *env, jclass clazz) {
@@ -138,6 +150,7 @@ static JNINativeMethod gMethods[] = {
         {"disableResourceLoading", "()Z",                         (void *) disableResourceLoading},
         {"hideXposed", "()V",                                     (void *) hideXposed},
         {"addIORule",  "(Ljava/lang/String;Ljava/lang/String;)V", (void *) addIORule},
+        {"clearIORules", "()V",                               (void *) clearIORules},
         {"enableIO",   "()V",                                     (void *) enableIO},
         {"init",       "(I)V",                                    (void *) init},
 };

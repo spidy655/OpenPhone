@@ -806,7 +806,15 @@ public class IActivityManagerProxy extends ClassInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             MethodParameterUtils.replaceLastUid(args);
             String permission = (String) args[0];
+            // Account permissions were REMOVED from the host manifest
+            // (privacy policy), so falling through to the host service
+            // denied every account call the guest GMS makes.
             if (permission.equals(Manifest.permission.ACCOUNT_MANAGER)
+                    || permission.equals("android.permission.AUTHENTICATE_ACCOUNTS")
+                    || permission.equals("android.permission.GET_ACCOUNTS")
+                    || permission.equals("android.permission.GET_ACCOUNTS_PRIVILEGED")
+                    || permission.equals("android.permission.MANAGE_ACCOUNTS")
+                    || permission.equals("android.permission.USE_CREDENTIALS")
                     || permission.equals(Manifest.permission.SEND_SMS)) {
                 return PackageManager.PERMISSION_GRANTED;
             }

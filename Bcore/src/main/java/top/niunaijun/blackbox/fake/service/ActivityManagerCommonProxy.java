@@ -74,6 +74,24 @@ public class ActivityManagerCommonProxy {
                 intent.setData(Uri.parse("package:" + BlackBoxCore.getHostPkg()));
             }
 
+            // AccountManager.newChooseAccountIntent() targets the
+            // framework's android.accounts.ChooseTypeAndAccountActivity,
+            // which does not exist inside the guest. Without this the
+            // intent fell through to the HOST ActivityManager: the host
+            // picker ran with the host AccountManager, so the guest's
+            // addAccount was never called and "add Google account"
+            // inside the guest silently did nothing.
+            if (isFrameworkAccountPicker(intent)) {
+                GuestRoot.logEvent("GMS_ACCOUNT",
+                        "account-picker rewritten to guest picker user="
+                                + BActivityThread.getUserId());
+                intent.setPackage(null);
+                intent.setComponent(new ComponentName(BlackBoxCore.getHostPkg(),
+                        "top.niunaijun.blackboxa.view.account.GuestChooseAccountActivity"));
+                intent.putExtra("_B_|_UserId", BActivityThread.getUserId());
+                return method.invoke(who, args);
+            }
+
             ResolveInfo resolveInfo = BlackBoxCore.getBPackageManager().resolveActivity(
                     intent,
                     GET_META_DATA,
@@ -128,6 +146,20 @@ public class ActivityManagerCommonProxy {
                     StartActivityCompat.getFlags(args),
                     StartActivityCompat.getOptions(args));
             return 0;
+        }
+
+        private boolean isFrameworkAccountPicker(Intent intent) {
+            if (intent == null) return false;
+            ComponentName cn = intent.getComponent();
+            if (cn == null) return false;
+            String pkg = cn.getPackageName();
+            String cls = cn.getClassName();
+            if (!"android".equals(pkg) && !"com.android.settings".equals(pkg)) {
+                return false;
+            }
+            return cls.endsWith("ChooseTypeAndAccountActivity")
+                    || cls.endsWith("ChooseAccountActivity")
+                    || cls.endsWith("AddAccountSettings");
         }
 
         private boolean isAuthIntent(Intent intent) {

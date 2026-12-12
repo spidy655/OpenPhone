@@ -82,6 +82,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
 
     
     private static final int MESSAGE_TIMED_OUT = 3;
+    /** AOSP AccountManagerService.TIMEOUT_DELAY_MS. */
+    private static final long TIMEOUT_DELAY_MS = 1000L * 60 * 15;
     private static final int MESSAGE_COPY_SHARED_ACCOUNT = 4;
 
     private final BPackageManagerService mPms;
@@ -1027,6 +1029,15 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                             entry.getValue() ,
                             accounts);
                 }
+            } else {
+                // addAccountExplicitly carries no visibility map, so no
+                // row was ever written. Make the account visible to its
+                // own authenticator at least.
+                AuthenticatorInfo info = mAuthenticatorCache.authenticators.get(account.type);
+                if (info != null && info.desc != null) {
+                    setAccountVisibility(account, info.desc.packageName,
+                            AccountManager.VISIBILITY_VISIBLE, accounts);
+                }
             }
         }
         saveAllAccounts();
@@ -1117,7 +1128,16 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         if (AccountManager.VISIBILITY_UNDEFINED != visibility) {
             return visibility;
         }
-        return AccountManager.VISIBILITY_NOT_VISIBLE;
+        // The authenticator must always see its own accounts, and the
+        // AOSP default is USER_MANAGED_VISIBLE. Returning
+        // NOT_VISIBLE for everything undefined made the Google account
+        // GMS had just created invisible to GMS and Play, so sign-in
+        // looped back to the first page.
+        AuthenticatorInfo info = mAuthenticatorCache.authenticators.get(account.type);
+        if (info != null && info.desc != null && packageName.equals(info.desc.packageName)) {
+            return AccountManager.VISIBILITY_VISIBLE;
+        }
+        return AccountManager.VISIBILITY_USER_MANAGED_VISIBLE;
     }
 
     
@@ -1193,6 +1213,11 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
             BUserAccounts bUserAccounts = mUserAccountsMap.get(userId);
             if (bUserAccounts == null) {
                 bUserAccounts = new BUserAccounts();
+                // The field was never assigned, so every session built
+                // from it (authenticator bind, sign-in intent
+                // resolution, checkKeyIntent) ran as guest user 0 even
+                // on instance 1+.
+                bUserAccounts.userId = userId;
                 mUserAccountsMap.put(userId, bUserAccounts);
             }
             return mUserAccountsMap.get(userId);
@@ -1200,10 +1225,23 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     }
 
     private boolean isAccountPresentForCaller(String accountName, String accountType, int userId) {
+        // addAccount sessions have a null account name, and
+        // new Account(null, type) throws IllegalArgumentException on
+        // Android 15 — every addAccount that returned a completed
+        // account (no KEY_INTENT) blew up here.
+        if (accountName == null || accountType == null) {
+            return false;
+        }
         BUserAccounts userAccounts = getUserAccounts(userId);
-        if (userAccounts != null) {
-            BAccount account = userAccounts.getAccount(new Account(accountName, accountType));
-            return account != null;
+        if (userAccounts == null) {
+            return false;
+        }
+        synchronized (userAccounts.lock) {
+            for (BAccount a : userAccounts.accounts) {
+                if (accountType.equals(a.account.type) && accountName.equals(a.account.name)) {
+                    return true;
+                }
+            }
         }
         return false;
     }
@@ -1580,6 +1618,8 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
                     + ", lifetime " + ((now - mCreationTime) / 1000.0);
         }
 
+        private Runnable mTimeoutRunnable;
+
         void bind() {
             if (Log.isLoggable(TAG, Log.VERBOSE)) {
                 Log.v(TAG, "initiating bind to authenticator type " + mAccountType);
@@ -1590,12 +1630,16 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
             // Never hang silently: if the authenticator never connects
             // or never answers, surface a timeout in the log and to the
             // caller (previously addAccount just did nothing forever).
-            mHandler.postDelayed(() -> {
+            // AOSP uses 15 minutes: an interactive Google sign-in
+            // (email + password + 2FA) stays open after KEY_INTENT is
+            // returned, and the old 60s timeout killed it mid-flow.
+            mTimeoutRunnable = () -> {
                 GuestRoot.logEvent("GMS_ACCOUNT", "session TIMEOUT type="
                         + mAccountType + " connected=" + (mAuthenticator != null)
                         + " results=" + mNumResults + " errors=" + mNumErrors);
                 onTimedOut();
-            }, 60_000);
+            };
+            mHandler.postDelayed(mTimeoutRunnable, TIMEOUT_DELAY_MS);
             if (!bindToAuthenticator(mAccountType)) {
                 Log.d(TAG, "bind attempt failed for " + toDebugString());
                 GuestRoot.logEvent("GMS_ACCOUNT", "bindAuthenticator FAILED type="
@@ -1615,7 +1659,12 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
         }
 
         public void cancelTimeout() {
-            mHandler.removeMessages(MESSAGE_TIMED_OUT, this);
+            // removeMessages() never matched: the timeout was scheduled
+            // with postDelayed(Runnable), so it always fired.
+            if (mTimeoutRunnable != null) {
+                mHandler.removeCallbacks(mTimeoutRunnable);
+                mTimeoutRunnable = null;
+            }
         }
 
         @Override
@@ -1913,8 +1962,18 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
     private String getCallingPackageName() {
         int callingPid = Binder.getCallingPid();
         ProcessRecord processByPid = BProcessManagerService.get().findProcessByPid(callingPid);
-        if (processByPid == null)
-            throw new IllegalArgumentException("ProcessRecord is null, PID: " + callingPid);
-        return processByPid.getPackageName();
+        if (processByPid != null) {
+            return processByPid.getPackageName();
+        }
+        // The authenticator is started through ProxyService and may not
+        // be registered yet; throwing here failed
+        // getAccountsByTypeAndFeatures and the account picker showed
+        // nothing.
+        String fallback = BlackBoxCore.getAppPackageName();
+        if (fallback != null) {
+            return fallback;
+        }
+        GuestRoot.logEvent("GMS_ACCOUNT", "getCallingPackageName unknown pid=" + callingPid);
+        return BlackBoxCore.getHostPkg();
     }
 }

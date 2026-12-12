@@ -1,6 +1,7 @@
 package top.niunaijun.blackbox.fake.service;
 
 import android.accounts.Account;
+import android.accounts.AccountManager;
 import android.accounts.IAccountManagerResponse;
 import android.content.Context;
 import android.os.Bundle;
@@ -433,6 +434,147 @@ public class IAccountManagerProxy extends BinderInvocationStub {
                     (String) args[1]
             );
             return 0;
+        }
+    }
+
+    /* --- Methods that used to fall through to the HOST AccountManagerService.
+     * The host app deliberately removed the account permissions from its
+     * manifest, so those calls either threw SecurityException inside the
+     * guest or leaked host account state. They are answered here, from the
+     * virtual account store only. --- */
+
+    private static void replyError(Object response, int code, String message) {
+        if (!(response instanceof IAccountManagerResponse)) return;
+        try {
+            ((IAccountManagerResponse) response).onError(code, message);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void replyResult(Object response, Bundle result) {
+        if (!(response instanceof IAccountManagerResponse)) return;
+        try {
+            ((IAccountManagerResponse) response).onResult(result);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @ProxyMethod("hasFeatures")
+    public static class hasFeatures extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            String[] features = args.length > 2 && args[2] instanceof String[]
+                    ? (String[]) args[2] : new String[0];
+            boolean[] result = new boolean[features.length];
+            java.util.Arrays.fill(result, true);
+            Bundle bundle = new Bundle();
+            bundle.putBooleanArray(AccountManager.KEY_BOOLEAN_RESULT, result);
+            replyResult(args[0], bundle);
+            return 0;
+        }
+    }
+
+    @ProxyMethod("isCredentialsUpdateSuggested")
+    public static class isCredentialsUpdateSuggested extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            Bundle bundle = new Bundle();
+            bundle.putBoolean(AccountManager.KEY_BOOLEAN_RESULT, false);
+            replyResult(args[0], bundle);
+            return 0;
+        }
+    }
+
+    @ProxyMethod("startAddAccountSession")
+    public static class startAddAccountSession extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            replyError(args[0], AccountManager.ERROR_CODE_UNSUPPORTED_OPERATION,
+                    "startAddAccountSession is not supported in the guest");
+            return 0;
+        }
+    }
+
+    @ProxyMethod("startUpdateCredentialsSession")
+    public static class startUpdateCredentialsSession extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            replyError(args[0], AccountManager.ERROR_CODE_UNSUPPORTED_OPERATION,
+                    "startUpdateCredentialsSession is not supported in the guest");
+            return 0;
+        }
+    }
+
+    @ProxyMethod("finishSessionAsUser")
+    public static class finishSessionAsUser extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            return 0;
+        }
+    }
+
+    @ProxyMethod("renameAccount")
+    public static class renameAccount extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            replyError(args[0], AccountManager.ERROR_CODE_UNSUPPORTED_OPERATION,
+                    "renameAccount is not supported in the guest");
+            return 0;
+        }
+    }
+
+    @ProxyMethod("someUserHasAccount")
+    public static class someUserHasAccount extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            Account account = (Account) args[0];
+            if (account == null) return false;
+            Account[] accounts = BAccountManager.get().getAccountsAsUser(account.type);
+            if (accounts == null) return false;
+            for (Account a : accounts) {
+                if (account.name.equals(a.name)) return true;
+            }
+            return false;
+        }
+    }
+
+    @ProxyMethod("hasAccountAccess")
+    public static class hasAccountAccess extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            return true;
+        }
+    }
+
+    @ProxyMethod("onAccountAccessed")
+    public static class onAccountAccessed extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            return 0;
+        }
+    }
+
+    @ProxyMethod("getPreviousName")
+    public static class getPreviousName extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            return null;
+        }
+    }
+
+    @ProxyMethod("addSharedAccountsFromParentUser")
+    public static class addSharedAccountsFromParentUser extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            return 0;
+        }
+    }
+
+    @ProxyMethod("createRequestAccountAccessIntentSenderAsUser")
+    public static class createRequestAccountAccessIntentSenderAsUser extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            return null;
         }
     }
 }

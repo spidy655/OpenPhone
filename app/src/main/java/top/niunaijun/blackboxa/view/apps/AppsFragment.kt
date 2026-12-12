@@ -469,6 +469,7 @@ class AppsFragment : Fragment() {
                     "GUEST_ROOT",
                     "package=${info.packageName} user=$userID enabled=false source=app-menu"
                 )
+                restartForRootChange(info)
                 toast(getString(R.string.app_root_off, info.name))
             } else {
                 MaterialDialog(requireContext()).show {
@@ -480,6 +481,7 @@ class AppsFragment : Fragment() {
                             "GUEST_ROOT",
                             "package=${info.packageName} user=$userID enabled=true source=app-menu"
                         )
+                        restartForRootChange(info)
                         toast(getString(R.string.app_root_on, info.name))
                     }
                     negativeButton(R.string.cancel)
@@ -487,6 +489,22 @@ class AppsFragment : Fragment() {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error toggling app root: ${e.message}")
+        }
+    }
+
+    /**
+     * Root state is read once per guest process start, so a live
+     * process keeps the old state and the toggle looked like a no-op.
+     * Stop the guest app so the next launch binds with the new state.
+     */
+    private fun restartForRootChange(info: AppInfo) {
+        try {
+            BlackBoxCore.get().stopPackage(info.packageName, userID)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error stopping app after root toggle: ${e.message}")
+        }
+        if (GuestRoot.nativeSuFile() == null) {
+            toast(getString(R.string.guest_root_no_su))
         }
     }
 

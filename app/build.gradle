@@ -134,12 +134,38 @@ tasks.register('buildOpenPhoneSu', Exec) {
     def ndkDir = android.ndkDirectory
     def hostTag = System.getProperty('os.name').toLowerCase().contains('mac') ? 'darwin-x86_64' :
             System.getProperty('os.name').toLowerCase().contains('win') ? 'windows-x86_64' : 'linux-x86_64'
-    def clang = new File(ndkDir, "toolchains/llvm/prebuilt/${hostTag}/bin/aarch64-linux-android29-clang")
+    def binDir = ndkDir == null ? null :
+            new File(ndkDir, "toolchains/llvm/prebuilt/${hostTag}/bin")
+    // The per-API wrapper was deprecated in NDK r26 and may be gone in
+    // newer NDKs; fall back to the plain clang with an explicit target.
+    def wrapped = binDir == null ? null : new File(binDir, "aarch64-linux-android29-clang")
+    def plain = binDir == null ? null : new File(binDir, "clang")
     def src = file('src/main/cpp/openphone_su.c')
     def out = file('src/main/jniLibs/arm64-v8a/libopenphonesu.so')
     inputs.file(src)
     outputs.file(out)
-    doFirst { out.parentFile.mkdirs() }
-    commandLine clang.absolutePath, '-O2', '-Wall', '-pie', '-o', out.absolutePath, src.absolutePath
+    doFirst {
+        if (binDir == null) {
+            throw new GradleException("NDK is not configured: per-app guest root needs libopenphonesu.so")
+        }
+        if (!wrapped.exists() && !plain.exists()) {
+            throw new GradleException("No clang found in ${binDir}: cannot build libopenphonesu.so")
+        }
+        out.parentFile.mkdirs()
+        if (wrapped.exists()) {
+            commandLine wrapped.absolutePath, '-O2', '-Wall', '-fPIE', '-pie',
+                    '-o', out.absolutePath, src.absolutePath
+        } else {
+            commandLine plain.absolutePath, '--target=aarch64-linux-android29',
+                    '-O2', '-Wall', '-fPIE', '-pie', '-o', out.absolutePath, src.absolutePath
+        }
+    }
+    doLast {
+        // A missing su binary used to ship silently and per-app root
+        // then failed with no clue in the log.
+        if (!out.exists() || out.length() == 0) {
+            throw new GradleException("libopenphonesu.so was not produced; per-app guest root cannot work")
+        }
+    }
 }
 tasks.named('preBuild').configure { dependsOn('buildOpenPhoneSu') }

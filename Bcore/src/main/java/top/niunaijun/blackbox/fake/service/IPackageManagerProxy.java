@@ -153,7 +153,15 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             throws android.os.RemoteException {
         Method method = txMethods().get(code);
         if (method == null || !hasMethodHook(method.getName())) {
-            return transactBase(code, data, reply, flags);
+            // Unhooked transactions are delegated to the host binder.
+            // Our IBinder is local, so nobody rewinds the parcel for
+            // us: without resetting data/reply the host reads past the
+            // end (or the caller's Stub$Proxy reads a stale reply) and
+            // guest apps get garbage from every unhooked PM call.
+            data.setDataPosition(0);
+            boolean ok = transactBase(code, data, reply, flags);
+            if (reply != null) reply.setDataPosition(0);
+            return ok;
         }
         Object[] args = null;
         try {
@@ -445,7 +453,10 @@ public class IPackageManagerProxy extends BinderInvocationStub {
 
     @Override
     public boolean isBadEnv() {
-        return false;
+        // Was hard-coded false, so the "package service got replaced
+        // again" recovery in HookManager.checkAll() never ran and the
+        // guest silently kept talking to the HOST package manager.
+        return isServiceReplaced("package");
     }
 
     @Override
@@ -761,8 +772,11 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     public static class GetInstallerPackageName extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            
-            return "com.android.vending";
+            // Always answering "com.android.vending" contradicted
+            // getInstallSourceInfo (unhooked, real answer) and tripped
+            // tamper/licence checks in native-heavy guests. Answer from
+            // the host package manager so both agree.
+            return method.invoke(who, args);
         }
     }
 
@@ -770,8 +784,9 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     public static class GetSharedLibraries extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            
-            return ParceledListSliceCompat.create(new ArrayList<>());
+            // An always-empty shared-library list is a strong "this is
+            // not a real Android" signal for guest self-checks.
+            return method.invoke(who, args);
         }
     }
 
@@ -842,6 +857,15 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         }
     }
 
+    private static boolean isAccountPermission(String permission) {
+        return "android.permission.ACCOUNT_MANAGER".equals(permission)
+                || "android.permission.AUTHENTICATE_ACCOUNTS".equals(permission)
+                || "android.permission.GET_ACCOUNTS".equals(permission)
+                || "android.permission.GET_ACCOUNTS_PRIVILEGED".equals(permission)
+                || "android.permission.MANAGE_ACCOUNTS".equals(permission)
+                || "android.permission.USE_CREDENTIALS".equals(permission);
+    }
+
     @ProxyMethod("checkSelfPermission")
     public static class CheckSelfPermission extends MethodHook {
         @Override
@@ -866,8 +890,28 @@ public class IPackageManagerProxy extends BinderInvocationStub {
                 Slog.d(TAG, "CheckSelfPermission: Granting notification/Xiaomi permission: " + permission + " to " + packageName);
                 return PackageManager.PERMISSION_GRANTED;
             }
-            
-            
+
+            // Account permissions are stripped from the host manifest, so
+            // the host answered DENIED to GMS's own
+            // checkSelfPermission(GET_ACCOUNTS / AUTHENTICATE_ACCOUNTS)
+            // and sign-in stalled. Grant them inside the guest space.
+            if (isAccountPermission(permission)) {
+                return PackageManager.PERMISSION_GRANTED;
+            }
+
+            // Privileged system packages inside the virtual space
+            // (cloned/imported GMS) hold their permissions by
+            // definition; checkPermission() already short-circuits
+            // FLAG_SYSTEM, checkSelfPermission did not.
+            try {
+                android.content.pm.ApplicationInfo ai = BlackBoxCore.getBPackageManager()
+                        .getApplicationInfo(packageName, 0, BlackBoxCore.getUserId());
+                if (ai != null && (ai.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0) {
+                    return PackageManager.PERMISSION_GRANTED;
+                }
+            } catch (Throwable ignored) {
+            }
+
             return method.invoke(who, args);
         }
     }

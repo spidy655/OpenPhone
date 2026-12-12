@@ -33,7 +33,17 @@ typedef int (*posix_spawn_fn)(pid_t *, const char *,
                               const posix_spawnattr_t *,
                               char *const *, char *const *);
 
+typedef int (*execvpe_fn)(const char *, char *const *, char *const *);
+typedef int (*fexecve_fn)(int, char *const *, char *const *);
+typedef uid_t (*uid_fn)(void);
+
 static execve_fn orig_execve = nullptr;
+static execvpe_fn orig_execvpe = nullptr;
+static fexecve_fn orig_fexecve = nullptr;
+static uid_fn orig_getuid = nullptr;
+static uid_fn orig_geteuid = nullptr;
+static uid_fn orig_getgid = nullptr;
+static uid_fn orig_getegid = nullptr;
 static execv_fn orig_execv = nullptr;
 static execvp_fn orig_execvp = nullptr;
 static posix_spawn_fn orig_posix_spawn = nullptr;
@@ -56,12 +66,14 @@ static void root_log_exec(const char *what, const char *orig,
     int fd = open(logp, O_WRONLY | O_CREAT | O_APPEND, 0600);
     if (fd < 0) return;
     char buf[2048];
+    /* No localtime_r/strftime: both take libc locks, and this can run
+     * in the forked child of Runtime.exec in a multithreaded guest
+     * process — the child then deadlocks instead of returning ENOENT
+     * to the app (which is what made su look like a hang). */
     struct timespec tp;
     clock_gettime(CLOCK_REALTIME, &tp);
-    struct tm tmv;
-    localtime_r(&tp.tv_sec, &tmv);
     char ts[64];
-    strftime(ts, sizeof(ts), "%Y-%m-%dT%H:%M:%S", &tmv);
+    snprintf(ts, sizeof(ts), "%ld", (long) tp.tv_sec);
     int n = snprintf(buf, sizeof(buf),
                      "%s.%03ld [ROOT] exec %s pkg=%s orig=%s translated=%s result=%ld errno=%d\n",
                      ts, tp.tv_nsec / 1000000, what,
@@ -103,6 +115,39 @@ static int new_execvp(const char *file, char *const argv[]) {
     root_log_exec("execvp", file, real, ret);
     return ret;
 }
+
+static int new_execvpe(const char *file, char *const argv[], char *const envp[]) {
+    const char *real = IO::redirectExecPath(file);
+    int ret;
+    if (real != file && orig_execve) {
+        ret = orig_execve(real, argv, envp);
+    } else if (orig_execvpe) {
+        ret = orig_execvpe(file, argv, envp);
+    } else {
+        ret = (int)syscall(SYS_execve, real, argv, envp);
+    }
+    root_log_exec("execvpe", file, real, ret);
+    return ret;
+}
+
+static int new_fexecve(int fd, char *const argv[], char *const envp[]) {
+    int ret = orig_fexecve ? orig_fexecve(fd, argv, envp) : (errno = ENOSYS, -1);
+    root_log_exec("fexecve", "(fd)", "(fd)", ret);
+    return ret;
+}
+
+/* Virtual root: native root checkers (libsu, RootBeer, MT Manager)
+ * call getuid()/geteuid() and bail out when it is not 0. Only faked
+ * for guest apps that have root switched on. */
+static bool guest_root_on() {
+    const char *v = getenv("OPENPHONE_GUEST_ROOT");
+    return v && strcmp(v, "1") == 0;
+}
+
+static uid_t new_getuid(void) { return guest_root_on() ? 0 : (orig_getuid ? orig_getuid() : 0); }
+static uid_t new_geteuid(void) { return guest_root_on() ? 0 : (orig_geteuid ? orig_geteuid() : 0); }
+static uid_t new_getgid(void) { return guest_root_on() ? 0 : (orig_getgid ? orig_getgid() : 0); }
+static uid_t new_getegid(void) { return guest_root_on() ? 0 : (orig_getegid ? orig_getegid() : 0); }
 
 static int new_posix_spawn(pid_t *pid, const char *path,
                            const posix_spawn_file_actions_t *actions,
@@ -152,12 +197,14 @@ static void guest_exit_log(const char *what, long code, void *caller) {
     int fd = open(logp, O_WRONLY | O_CREAT | O_APPEND, 0600);
     if (fd < 0) return;
     char buf[1024];
+    /* No localtime_r/strftime: both take libc locks, and this can run
+     * in the forked child of Runtime.exec in a multithreaded guest
+     * process — the child then deadlocks instead of returning ENOENT
+     * to the app (which is what made su look like a hang). */
     struct timespec tp;
     clock_gettime(CLOCK_REALTIME, &tp);
-    struct tm tmv;
-    localtime_r(&tp.tv_sec, &tmv);
     char ts[64];
-    strftime(ts, sizeof(ts), "%Y-%m-%dT%H:%M:%S", &tmv);
+    snprintf(ts, sizeof(ts), "%ld", (long) tp.tv_sec);
     /* Resolve the caller to library+offset (MT Manager aborts itself
      * ~2s after launch, root off; a raw address names nothing). */
     Dl_info info;
@@ -215,12 +262,14 @@ static void guest_log_line(const char *tag, const char *msg) {
     int fd = open(logp, O_WRONLY | O_CREAT | O_APPEND, 0600);
     if (fd < 0) return;
     char buf[2048];
+    /* No localtime_r/strftime: both take libc locks, and this can run
+     * in the forked child of Runtime.exec in a multithreaded guest
+     * process — the child then deadlocks instead of returning ENOENT
+     * to the app (which is what made su look like a hang). */
     struct timespec tp;
     clock_gettime(CLOCK_REALTIME, &tp);
-    struct tm tmv;
-    localtime_r(&tp.tv_sec, &tmv);
     char ts[64];
-    strftime(ts, sizeof(ts), "%Y-%m-%dT%H:%M:%S", &tmv);
+    snprintf(ts, sizeof(ts), "%ld", (long) tp.tv_sec);
     int n = snprintf(buf, sizeof(buf), "%s.%03ld [%s] pkg=%s pid=%d %s\n",
                      ts, tp.tv_nsec / 1000000, tag,
                      getenv("OPENPHONE_GUEST_PKG") ?: "?", (int)getpid(),
@@ -342,65 +391,87 @@ static void hook_one(void *handle, const char *name, void *replacement,
 
 void ExecHook::init(JNIEnv *env) {
     (void) env;
-    static bool installed = false;
-    if (installed) return;
-    installed = true;
-    /* Only root-enabled guest apps need exec translation (su paths).
-     * Root-off apps get NO exec hook at all: /system/xbin/su does not
-     * exist on the host, so exec fails naturally like an unrooted
-     * phone, and heavily-native apps (MT Manager) are not exposed to
-     * Dobby exec hooks they do not need. IOCore sets
-     * OPENPHONE_GUEST_ROOT before NativeCore.enableIO(). */
+    /* Separate guards: a process that first bound root-off and is
+     * re-bound with root on must still get the exec + uid hooks. */
+    static bool exitHooksInstalled = false;
+    static bool execHooksInstalled = false;
+    static bool uidHooksInstalled = false;
+
     const char *root = getenv("OPENPHONE_GUEST_ROOT");
     bool rootOn = root && strcmp(root, "1") == 0;
+
     void *handle = xdl_open("libc.so", XDL_DEFAULT);
     if (!handle) {
         ALOGE("ExecHook: cannot open libc.so");
         return;
     }
-    /* Exit logging for every guest process (see guest_exit_log). */
-    hook_one(handle, "exit", (void *) new_exit, (void **) &orig_exit);
-    hook_one(handle, "_exit", (void *) new__exit, (void **) &orig__exit);
-    hook_one(handle, "abort", (void *) new_abort, (void **) &orig_abort);
-    hook_one(handle, "android_set_abort_message",
-             (void *) new_set_abort_message,
-             (void **) &orig_set_abort_message);
-    if (verbose_on()) {
-        void *logHandle = xdl_open("liblog.so", XDL_DEFAULT);
-        if (logHandle) {
-            hook_one(logHandle, "__android_log_print",
-                     (void *) new_android_log_print,
-                     (void **) &orig_android_log_print);
-            hook_one(logHandle, "__android_log_vprint",
-                     (void *) new_android_log_vprint,
-                     (void **) &orig_android_log_vprint);
-            hook_one(logHandle, "__android_log_write",
-                     (void *) new_android_log_write,
-                     (void **) &orig_android_log_write);
-            xdl_close(logHandle);
+
+    if (!exitHooksInstalled) {
+        exitHooksInstalled = true;
+        /* Exit logging for every guest process (see guest_exit_log). */
+        hook_one(handle, "exit", (void *) new_exit, (void **) &orig_exit);
+        hook_one(handle, "_exit", (void *) new__exit, (void **) &orig__exit);
+        hook_one(handle, "abort", (void *) new_abort, (void **) &orig_abort);
+        hook_one(handle, "android_set_abort_message",
+                 (void *) new_set_abort_message,
+                 (void **) &orig_set_abort_message);
+        if (verbose_on()) {
+            void *logHandle = xdl_open("liblog.so", XDL_DEFAULT);
+            if (logHandle) {
+                hook_one(logHandle, "__android_log_print",
+                         (void *) new_android_log_print,
+                         (void **) &orig_android_log_print);
+                hook_one(logHandle, "__android_log_vprint",
+                         (void *) new_android_log_vprint,
+                         (void **) &orig_android_log_vprint);
+                hook_one(logHandle, "__android_log_write",
+                         (void *) new_android_log_write,
+                         (void **) &orig_android_log_write);
+                xdl_close(logHandle);
+            }
+            struct sigaction sa;
+            memset(&sa, 0, sizeof(sa));
+            sa.sa_sigaction = guest_signal_handler;
+            sa.sa_flags = SA_SIGINFO;
+            sigemptyset(&sa.sa_mask);
+            const int sigs[] = {SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE};
+            for (int sig : sigs) sigaction(sig, &sa, nullptr);
+            guest_log_line("VERBOSE",
+                           "guest diagnostics on: android-log + abort-message + signals");
         }
-        struct sigaction sa;
-        memset(&sa, 0, sizeof(sa));
-        sa.sa_sigaction = guest_signal_handler;
-        sa.sa_flags = SA_SIGINFO;
-        sigemptyset(&sa.sa_mask);
-        const int sigs[] = {SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE};
-        for (int sig : sigs) sigaction(sig, &sa, nullptr);
-        guest_log_line("VERBOSE",
-                       "guest diagnostics on: android-log + abort-message + signals");
     }
-    if (!rootOn) {
-        ALOGD("ExecHook: exec hooks skipped (guest root off)");
-        xdl_close(handle);
-        return;
+
+    /* Exec hooks are installed for EVERY guest process, root on or
+     * off. Root-off apps need them too: without translation a bare
+     * `su` from MT Manager runs the HOST's real su (Magisk prompt, a
+     * hang, or a real root shell with untranslated paths). With root
+     * off, IO::redirectExecPath maps su to a non-existent "-fake"
+     * path, so exec fails exactly like on an unrooted phone.
+     * Installing unconditionally also removes the one-shot bug where a
+     * process first bound root-off never got exec hooks at all. */
+    if (!execHooksInstalled) {
+        execHooksInstalled = true;
+        ALOGD("ExecHook: installing exec hooks (guest root %s)", rootOn ? "on" : "off");
+        hook_one(handle, "execve", (void *) new_execve, (void **) &orig_execve);
+        hook_one(handle, "execv", (void *) new_execv, (void **) &orig_execv);
+        hook_one(handle, "execvp", (void *) new_execvp, (void **) &orig_execvp);
+        hook_one(handle, "execvpe", (void *) new_execvpe, (void **) &orig_execvpe);
+        hook_one(handle, "fexecve", (void *) new_fexecve, (void **) &orig_fexecve);
+        hook_one(handle, "posix_spawn", (void *) new_posix_spawn,
+                 (void **) &orig_posix_spawn);
+        hook_one(handle, "posix_spawnp", (void *) new_posix_spawnp,
+                 (void **) &orig_posix_spawnp);
     }
-    ALOGD("ExecHook: installing exec hooks (guest root on)");
-    hook_one(handle, "execve", (void *) new_execve, (void **) &orig_execve);
-    hook_one(handle, "execv", (void *) new_execv, (void **) &orig_execv);
-    hook_one(handle, "execvp", (void *) new_execvp, (void **) &orig_execvp);
-    hook_one(handle, "posix_spawn", (void *) new_posix_spawn,
-             (void **) &orig_posix_spawn);
-    hook_one(handle, "posix_spawnp", (void *) new_posix_spawnp,
-             (void **) &orig_posix_spawnp);
+
+    /* Virtual root: native root checkers (libsu, RootBeer, MT Manager)
+     * call getuid()/geteuid() and bail out when it is not 0. */
+    if (rootOn && !uidHooksInstalled) {
+        uidHooksInstalled = true;
+        hook_one(handle, "getuid", (void *) new_getuid, (void **) &orig_getuid);
+        hook_one(handle, "geteuid", (void *) new_geteuid, (void **) &orig_geteuid);
+        hook_one(handle, "getgid", (void *) new_getgid, (void **) &orig_getgid);
+        hook_one(handle, "getegid", (void *) new_getegid, (void **) &orig_getegid);
+    }
+
     xdl_close(handle);
 }

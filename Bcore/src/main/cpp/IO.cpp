@@ -12,6 +12,16 @@
 
 jmethodID getAbsolutePathMethodId;
 
+/* The libc file hooks call into this file, and the path resolvers here
+ * call stat() — which is itself hooked. Without a re-entrancy guard a
+ * single open() would recurse until the stack blew up. */
+static thread_local int g_redirectDepth = 0;
+
+struct RedirectScope {
+    RedirectScope() { g_redirectDepth++; }
+    ~RedirectScope() { g_redirectDepth--; }
+};
+
 list<IO::RelocateInfo> relocate_rule;
 
 char *replace(const char *str, const char *src, const char *dst) {
@@ -101,6 +111,10 @@ static const char *resolveGuestLibPath(const char *path) {
 }
 
 const char *IO::redirectPath(const char *__path) {
+    if (g_redirectDepth > 0) {
+        return __path;
+    }
+    RedirectScope scope;
     if (__path == nullptr) {
         return __path;
     }
@@ -171,6 +185,63 @@ const char *IO::redirectPath(const char *__path) {
     return ret;
 }
 
+/* Same rule set, caller-provided buffer: used by the libc file hooks,
+ * which must not malloc (they can run in a forked child) and must not
+ * hand a malloc'd pointer to callers that cannot free it. */
+const char *IO::redirectPathBuf(const char *__path, char *buf, size_t len) {
+    if (g_redirectDepth > 0) {
+        return __path;
+    }
+    RedirectScope scope;
+    if (__path == nullptr || buf == nullptr || len == 0) {
+        return __path;
+    }
+    if (const char *lib = resolveGuestLibPath(__path)) {
+        if (strlen(lib) < len) {
+            snprintf(buf, len, "%s", lib);
+            return buf;
+        }
+        return __path;
+    }
+    if (isAlreadyRealPath(__path)) {
+        return __path;
+    }
+    if (strstr(__path, "resource-cache") || strstr(__path, "@idmap") ||
+        strstr(__path, ".frro") || strstr(__path, "systemui") ||
+        strstr(__path, "data@resource-cache@")) {
+        snprintf(buf, len, "%s", "/dev/null");
+        return buf;
+    }
+    const RelocateInfo *best = nullptr;
+    size_t bestLen = 0;
+    for (auto &info : relocate_rule) {
+        size_t rlen = strlen(info.targetPath);
+        if (rlen <= bestLen) continue;
+        if (strncmp(__path, info.targetPath, rlen) != 0) continue;
+        char next = __path[rlen];
+        if (next != '\0' && next != '/') continue;
+        best = &info;
+        bestLen = rlen;
+    }
+    if (best == nullptr) {
+        return __path;
+    }
+    const char *suffix = __path + bestLen;
+    if (strlen(best->relocatePath) + strlen(suffix) + 1 > len) {
+        return __path;
+    }
+    snprintf(buf, len, "%s%s", best->relocatePath, suffix);
+    return buf;
+}
+
+void IO::clearRules() {
+    for (auto &info : relocate_rule) {
+        free((void *) info.targetPath);
+        free((void *) info.relocatePath);
+    }
+    relocate_rule.clear();
+}
+
 jstring IO::redirectPath(JNIEnv *env, jstring path) {
 
 
@@ -190,6 +261,10 @@ jobject IO::redirectPath(JNIEnv *env, jobject path) {
 }
 
 const char *IO::redirectExecPath(const char *__path) {
+    if (g_redirectDepth > 0) {
+        return __path;
+    }
+    RedirectScope scope;
     if (__path == nullptr || __path[0] == '\0') {
         return __path;
     }
@@ -203,8 +278,17 @@ const char *IO::redirectExecPath(const char *__path) {
         return __path;
     }
     /* Bare su/busybox resolves directly to the virtual su inside the
-     * virtual root, with no second translation pass. */
+     * virtual root, with no second translation pass. With guest root
+     * OFF it must NOT resolve at all — otherwise root-off apps exec
+     * the host's real su (or the stale virtual su) and see a
+     * half-rooted environment. */
     if (strcmp(__path, "su") == 0 || strcmp(__path, "busybox") == 0) {
+        const char *rootState = getenv("OPENPHONE_GUEST_ROOT");
+        if (rootState == nullptr || strcmp(rootState, "1") != 0) {
+            static thread_local char fakeBuf[64];
+            snprintf(fakeBuf, sizeof(fakeBuf), "%s", "/system/xbin/su-fake");
+            return fakeBuf;
+        }
         const char *suPath = getenv("OPENPHONE_SU_PATH");
         if (suPath != nullptr && suPath[0] != '\0') {
             return suPath;
@@ -245,9 +329,25 @@ const char *IO::redirectExecPath(const char *__path) {
 }
 
 void IO::addRule(const char *targetPath, const char *relocatePath) {
+    if (targetPath == nullptr || relocatePath == nullptr) {
+        return;
+    }
+    /* Re-adding a target REPLACES the old rule. The Java side used to
+     * drop repeats, so a second bind in the same process (root toggled
+     * on after the process was first started root-off) silently kept
+     * the stale "-fake" mapping and root never appeared. */
+    for (auto it = relocate_rule.begin(); it != relocate_rule.end();) {
+        if (strcmp(it->targetPath, targetPath) == 0) {
+            free((void *) it->targetPath);
+            free((void *) it->relocatePath);
+            it = relocate_rule.erase(it);
+        } else {
+            ++it;
+        }
+    }
     IO::RelocateInfo info{};
-    info.targetPath = targetPath;
-    info.relocatePath = relocatePath;
+    info.targetPath = strdup(targetPath);
+    info.relocatePath = strdup(relocatePath);
     relocate_rule.push_back(info);
 }
 

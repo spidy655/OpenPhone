@@ -17,6 +17,7 @@ import android.content.res.AssetManager;
 import android.content.res.Resources;
 import android.os.Build;
 
+import java.io.File;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -318,8 +319,17 @@ public class PackageManagerCompat {
                 pf.setInt(ai, pf.getInt(ai) | (1 << 3)); // PRIVATE_FLAG_PRIVILEGED
             } catch (Throwable ignored) {
             }
-        } else if (!p.installOption.isFlag(InstallOption.FLAG_SYSTEM)) {
-            ai.nativeLibraryDir = BEnvironment.getAppLibDir(ai.packageName).getAbsolutePath();
+        } else {
+            // Cloned-from-host (FLAG_SYSTEM) packages keep the host
+            // ApplicationInfo, whose nativeLibraryDir can be null or
+            // point at an APK the guest classloader cannot use. The
+            // guest lib dir (filled by CopyExecutor) is always valid.
+            File guestLibDir = BEnvironment.getAppLibDir(ai.packageName);
+            if (ai.nativeLibraryDir == null
+                    || !new File(ai.nativeLibraryDir).isDirectory()
+                    || !guestLibDir.isDirectory()) {
+                ai.nativeLibraryDir = guestLibDir.getAbsolutePath();
+            }
         }
         ai.processName = BPackageManagerService.fixProcessName(p.packageName, ai.packageName);
         ai.publicSourceDir = sourceDir;

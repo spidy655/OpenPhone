@@ -154,8 +154,15 @@ public class GuestRoot {
                     return f;
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            logEvent("ROOT", "nativeSuFile FAILED err=" + e);
         }
+        // Used to return null silently; the caller then wrote a shell
+        // script into app data, which SELinux/W^X never lets an
+        // untrusted app exec on Android 15+ — root looked "enabled"
+        // but nothing worked.
+        logEvent("ROOT", "FATAL native su MISSING (libopenphonesu.so not in nativeLibraryDir)"
+                + " - per-app root cannot work");
         return null;
     }
 
@@ -189,6 +196,8 @@ public class GuestRoot {
             linkSu(new File(dir, "busybox"), nativeSu);
             return dir;
         }
+        logEvent("ROOT", "ensureSu falling back to a shell script; it cannot be exec'd"
+                + " from app data on modern Android, expect root to fail");
         File su = new File(dir, "su");
         String vroot = BEnvironment.getVirtualRoot().getAbsolutePath();
         String script = suScript(vroot);

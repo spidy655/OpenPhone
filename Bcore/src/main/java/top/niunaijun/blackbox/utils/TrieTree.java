@@ -65,6 +65,14 @@ public class TrieTree {
         }
     }
 
+    /** Drop every word. Needed when a guest process re-binds and the
+     * rule set must be rebuilt from scratch. */
+    public void clear() {
+        root.children.clear();
+        root.isEnd = false;
+        root.word = null;
+    }
+
     /**
      * Longest-prefix match. (Was shortest-prefix: a broad rule such as
      * /data/data shadowed the specific /data/data/<pkg> rule. Longest

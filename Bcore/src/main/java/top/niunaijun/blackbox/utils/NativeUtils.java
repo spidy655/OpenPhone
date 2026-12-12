@@ -24,12 +24,19 @@ public class NativeUtils {
         if (!nativeLibDir.exists()) {
             nativeLibDir.mkdirs();
         }
+        // Only the ABI this process can dlopen, in preference order.
+        // It used to try Build.CPU_ABI and "armeabi" only, so a 32-bit
+        // "armeabi-v7a" lib could be copied into a 64-bit process (or
+        // the other way round) and System.loadLibrary failed.
+        String[] abis = android.os.Process.is64Bit()
+                ? new String[]{"arm64-v8a", "arm64"}
+                : new String[]{"armeabi-v7a", "armeabi"};
         try (ZipFile zipfile = new ZipFile(apk.getAbsolutePath())) {
-            if (findAndCopyNativeLib(zipfile, Build.CPU_ABI, nativeLibDir)) {
-                return;
+            for (String abi : abis) {
+                if (findAndCopyNativeLib(zipfile, abi, nativeLibDir)) {
+                    return;
+                }
             }
-
-            findAndCopyNativeLib(zipfile, "armeabi", nativeLibDir);
         } finally {
             Log.d(TAG, "Done! +" + (System.currentTimeMillis() - startTime) + "ms");
         }

@@ -668,7 +668,11 @@ public class BActivityThread extends IBActivityThread.Stub {
             
             String sourceDir = appInfo.sourceDir;
             if (sourceDir != null) {
-                return new dalvik.system.PathClassLoader(sourceDir, ClassLoader.getSystemClassLoader());
+                // Pass the guest native lib dir: without it the fallback
+                // classloader had no library search path at all and
+                // every System.loadLibrary() in the guest failed.
+                return new dalvik.system.PathClassLoader(sourceDir,
+                        appInfo.nativeLibraryDir, ClassLoader.getSystemClassLoader());
             }
             
             

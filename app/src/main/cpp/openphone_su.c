@@ -104,7 +104,7 @@ struct rule {
     const char *skip_after; /* if the char after prefix starts this, skip */
 };
 
-static struct rule g_rules[16];
+static struct rule g_rules[24];
 static int g_nrules;
 
 static void add_rule(const char *guest, const char *real_fmt, const char *skip_after) {
@@ -127,6 +127,15 @@ static void build_rules(void) {
     add_rule("/system/xbin/su", "%s/rootbin/su", NULL);
     add_rule("/system/bin/su", "%s/rootbin/su", NULL);
     add_rule("/sbin/su", "%s/rootbin/su", NULL);
+    /* The remaining GuestRoot.SU_PATHS used to fall through to the
+     * catch-all /data rule and resolve to a path that does not exist
+     * (exit 127), so apps probing them saw a broken root. */
+    add_rule("/su/bin/su", "%s/rootbin/su", NULL);
+    add_rule("/data/local/xbin/su", "%s/rootbin/su", NULL);
+    add_rule("/data/local/bin/su", "%s/rootbin/su", NULL);
+    add_rule("/data/local/su", "%s/rootbin/su", NULL);
+    add_rule("/system/sd/xbin/su", "%s/rootbin/su", NULL);
+    add_rule("/system/bin/failsafe/su", "%s/rootbin/su", NULL);
     add_rule("/data", "%s/data", NULL);
 }
 

@@ -31,6 +31,18 @@ public:
     static const char *redirectPath(const char *__path);
 
     /*
+     * Same translation as redirectPath(const char*), but the result is
+     * written into the caller's buffer (no malloc, safe inside libc
+     * hooks and forked children). Returns __path itself when no rule
+     * applies, otherwise buf. Never returns a pointer the caller has
+     * to free.
+     */
+    static const char *redirectPathBuf(const char *__path, char *buf, size_t len);
+
+    /* Drop every rule (new guest bind in the same process). */
+    static void clearRules();
+
+    /*
      * OpenPhone: exec-path translation. Unlike redirectPath (substring),
      * this matches rule targets only as a whole path prefix at a '/'
      * boundary, longest rule first, and resolves bare "su"/"busybox"

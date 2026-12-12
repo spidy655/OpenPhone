@@ -204,6 +204,11 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
                         || r0.isDefault != r1.isDefault) {
                     return query.get(0);
                 }
+                // A tie used to return null, which made resolveActivity()
+                // fail and killed the account flow with "invalid intent in
+                // bundle returned" whenever two activities matched (e.g.
+                // two GMS copies after a GApps re-import).
+                return query.get(0);
             }
         }
         return null;

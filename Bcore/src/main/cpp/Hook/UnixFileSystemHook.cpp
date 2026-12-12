@@ -84,6 +84,19 @@ void UnixFileSystemHook::init(JNIEnv *env) {
 
     
     
+    /* File.exists()/isFile()/isDirectory() go through
+     * getBooleanAttributes0. Without this hook every Java-side root
+     * probe (new File("/system/xbin/su").exists()) read the HOST
+     * filesystem while the native side was redirected, and apps saw
+     * two different worlds. */
+    try {
+        JniHook::HookJniFun(env, className, "getBooleanAttributes0", "(Ljava/lang/String;)I",
+                            (void *) new_getBooleanAttributes0,
+                            (void **) (&orig_getBooleanAttributes0), false);
+    } catch (...) {
+        ALOGD("UnixFileSystemHook: Failed to hook getBooleanAttributes0, continuing without it");
+    }
+
     try {
         JniHook::HookJniFun(env, className, "getLastModifiedTime0", "(Ljava/io/File;)J",
                             (void *) new_getLastModifiedTime0, (void **) (&orig_getLastModifiedTime0),
