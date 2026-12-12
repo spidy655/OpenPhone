@@ -157,6 +157,24 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         }
         Object[] args = null;
         try {
+            // Emulate the binder driver. Stub$Proxy writes the token
+            // and args and calls transact() with data positioned at
+            // the END of the parcel; a real BinderProxy/Binder resets
+            // the position before onTransact reads. Our IBinder is
+            // called directly in-process, so nobody reset it:
+            // enforceInterface read past the end (token=null) and the
+            // first String arg (pkg) read null -> getApplicationInfo
+            // null -> handleBindApplication NPE, black screen for
+            // every guest app (run 48922908937).
+            int entryPos = data.dataPosition();
+            int entrySize = data.dataSize();
+            data.setDataPosition(0);
+            if (isBindCritical(method.getName())) {
+                top.niunaijun.blackbox.core.GuestRoot.logVerbose("GMS_PROXY",
+                        "package transact " + method.getName()
+                                + " entryPos=" + entryPos
+                                + " dataSize=" + entrySize);
+            }
             try {
                 data.enforceInterface(DESCRIPTOR);
             } catch (SecurityException se) {
@@ -175,6 +193,16 @@ public class IPackageManagerProxy extends BinderInvocationStub {
                                 + " continuing with hook");
             }
             args = decodeArgs(method, data);
+            if (isBindCritical(method.getName()) && args.length > 0
+                    && !(args[0] instanceof String)) {
+                // Bind-time call for our own package must never reach
+                // the hook (or handleBindApplication) as null.
+                String guestPkg = BActivityThread.getAppPackageName();
+                top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_PROXY",
+                        "package transact " + method.getName()
+                                + " pkg null, substituting guestPkg=" + guestPkg);
+                args[0] = guestPkg;
+            }
             Object result = invokeHooked(method, args);
             if (result == null && isBindCritical(method.getName())
                     && args.length > 0 && args[0] instanceof String) {
@@ -189,6 +217,11 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             if (reply != null) {
                 reply.writeNoException();
                 encodeResult(method, result, reply);
+                // Stub$Proxy reads the reply from position 0; the
+                // binder driver normally resets it. Without this the
+                // caller reads past the end and gets null even when
+                // the hook returned a real result.
+                reply.setDataPosition(0);
             }
             return true;
         } catch (Throwable e) {
@@ -198,13 +231,16 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             // guest ApplicationInfo/PackageInfo first, then delegate
             // the original parcel to the host binder.
             if (isBindCritical(method.getName()) && args != null
-                    && args.length > 0 && args[0] instanceof String) {
-                Object fallback = bindCriticalFallback(method.getName(), (String) args[0]);
+                    && args.length > 0) {
+                String pkg = args[0] instanceof String
+                        ? (String) args[0] : BActivityThread.getAppPackageName();
+                Object fallback = bindCriticalFallback(method.getName(), pkg);
                 if (fallback != null && reply != null) {
                     reply.setDataPosition(0);
                     reply.setDataSize(0);
                     reply.writeNoException();
                     encodeResult(method, fallback, reply);
+                    reply.setDataPosition(0);
                     return true;
                 }
             }
@@ -218,7 +254,9 @@ public class IPackageManagerProxy extends BinderInvocationStub {
                     top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_PROXY",
                             "package transact " + method.getName()
                                     + " delegating to host binder");
-                    return super.transact(code, data, reply, flags);
+                    boolean ok = super.transact(code, data, reply, flags);
+                    if (reply != null) reply.setDataPosition(0);
+                    return ok;
                 } catch (Throwable delegateError) {
                     top.niunaijun.blackbox.core.GuestRoot.logEvent("GMS_PROXY",
                             "package transact " + method.getName()
@@ -233,6 +271,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
                     encodeResult(method, null, reply);
                 } catch (Throwable ignored) {
                 }
+                reply.setDataPosition(0);
             }
             return true;
         }
@@ -284,12 +323,21 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             try {
                 data.setDataPosition(0);
                 for (int i = 0; i < headerInts; i++) data.readInt();
-                String token = data.readString();
+                String token = data.readString16();
                 if (token != null && token.contains(".")) return token;
             } catch (Throwable ignored) {
             }
         }
-        data.setDataPosition(0);
+        // Unknown token, but assume the current 2-int header so the
+        // parcel still lands on the first argument, not the header.
+        try {
+            data.setDataPosition(0);
+            data.readInt();
+            data.readInt();
+            data.readString16();
+        } catch (Throwable ignored) {
+            data.setDataPosition(0);
+        }
         return null;
     }
 
@@ -298,11 +346,11 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         Object[] args = new Object[types.length];
         for (int i = 0; i < types.length; i++) {
             Class<?> t = types[i];
-            if (t == String.class) args[i] = data.readString();
+            if (t == String.class) args[i] = data.readString16();
             else if (t == int.class || t == Integer.class) args[i] = data.readInt();
             else if (t == long.class || t == Long.class) args[i] = data.readLong();
             else if (t == boolean.class || t == Boolean.class) args[i] = data.readInt() != 0;
-            else if (t == String[].class) args[i] = data.createStringArray();
+            else if (t == String[].class) args[i] = data.createString16Array();
             else if (android.os.IBinder.class.isAssignableFrom(t)) {
                 android.os.IBinder b = data.readStrongBinder();
                 args[i] = b;
@@ -332,9 +380,9 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         } else if (rt == boolean.class || rt == Boolean.class) {
             reply.writeInt(Boolean.TRUE.equals(result) ? 1 : 0);
         } else if (rt == String.class) {
-            reply.writeString((String) result);
+            reply.writeString16((String) result);
         } else if (rt == String[].class) {
-            reply.writeStringArray((String[]) result);
+            reply.writeString16Array((String[]) result);
         } else if (result instanceof java.util.List) {
             reply.writeTypedObject(
                     (android.os.Parcelable) ParceledListSliceCompat.create((java.util.List) result), 0);
@@ -595,7 +643,9 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             Intent intent = MethodParameterUtils.getFirstParam(args, Intent.class);
             String type = MethodParameterUtils.getFirstParam(args, String.class);
-            Integer flags = MethodParameterUtils.getFirstParam(args, Integer.class);
+            // flags is long in the AIDL signature; getFirstParam(Integer)
+            // returned null and unboxing NPE'd the hook.
+            Integer flags = MethodParameterUtils.toInt(args[2]);
             List<ResolveInfo> resolves = BlackBoxCore.getBPackageManager().queryBroadcastReceivers(intent, flags, type, BActivityThread.getUserId());
             Slog.d(TAG, "queryIntentReceivers: " + resolves);
 
